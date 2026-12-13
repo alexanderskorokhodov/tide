@@ -1,0 +1,566 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "cases": [
+  {
+   "id": "GV-MD-01",
+   "invariant": [
+    "INV-MD-1",
+    "INV-MD-2"
+   ],
+   "title": "Duplicate history snapshot is idempotent",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1day",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "steps": [
+    {
+     "applyHistory": {
+      "bars": [
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-07"
+        },
+        "open": 100,
+        "high": 100,
+        "low": 100,
+        "close": 100,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-08"
+        },
+        "open": 110,
+        "high": 110,
+        "low": 110,
+        "close": 110,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-09"
+        },
+        "open": 99,
+        "high": 99,
+        "low": 99,
+        "close": 99,
+        "volume": 1000,
+        "finality": "final"
+       }
+      ]
+     }
+    },
+    {
+     "applyHistory": {
+      "bars": [
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-07"
+        },
+        "open": 100,
+        "high": 100,
+        "low": 100,
+        "close": 100,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-08"
+        },
+        "open": 110,
+        "high": 110,
+        "low": 110,
+        "close": 110,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-09"
+        },
+        "open": 99,
+        "high": 99,
+        "low": 99,
+        "close": 99,
+        "volume": 1000,
+        "finality": "final"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "barCount": 3,
+    "lastMergeResult": {
+     "inserted": 0,
+     "replaced": 0,
+     "unchanged": 3
+    }
+   }
+  },
+  {
+   "id": "GV-MD-02",
+   "invariant": [
+    "INV-MD-3",
+    "INV-MD-7"
+   ],
+   "title": "Final history bar replaces provisional; provisional never replaces final",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1min",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "steps": [
+    {
+     "applyObservation": {
+      "price": 100,
+      "observedAt": 1796742001000,
+      "arrivalSeq": 1
+     }
+    },
+    {
+     "applyHistory": {
+      "bars": [
+       {
+        "key": {
+         "kind": "intraday",
+         "open": 1796742000000
+        },
+        "open": 100.1,
+        "high": 100.5,
+        "low": 99.9,
+        "close": 100.2,
+        "volume": 1200,
+        "finality": "final"
+       }
+      ]
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 150,
+      "observedAt": 1796742030000,
+      "arrivalSeq": 2
+     }
+    }
+   ],
+   "expect": {
+    "bars": [
+     {
+      "key": {
+       "kind": "intraday",
+       "open": 1796742000000
+      },
+      "open": 100.1,
+      "high": 100.5,
+      "low": 99.9,
+      "close": 100.2,
+      "volume": 1200,
+      "finality": "final"
+     }
+    ],
+    "outcomes": [
+     "formingOpened",
+     {
+      "provisionalFinalized": 1
+     },
+     "staleNeedsReconcile"
+    ]
+   }
+  },
+  {
+   "id": "GV-MD-03",
+   "invariant": [
+    "INV-MD-4",
+    "INV-MD-6",
+    "INV-MD-7"
+   ],
+   "title": "Observations within one 1min bucket: late, duplicate, same-timestamp tie-break",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1min",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "note": "T0 = 2026-12-08T15:00:00Z (10:00 America/New_York, inside session)",
+   "steps": [
+    {
+     "applyObservation": {
+      "price": 100,
+      "observedAt": 1796742001000,
+      "arrivalSeq": 1
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 101,
+      "observedAt": 1796742005000,
+      "arrivalSeq": 2
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 99,
+      "observedAt": 1796742003000,
+      "arrivalSeq": 3
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 101,
+      "observedAt": 1796742005000,
+      "arrivalSeq": 4
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 102,
+      "observedAt": 1796742005000,
+      "arrivalSeq": 5,
+      "dayVolume": 5000000
+     }
+    }
+   ],
+   "expect": {
+    "outcomes": [
+     "formingOpened",
+     "formingUpdated",
+     "formingUpdated",
+     "duplicateIgnored",
+     "formingUpdated"
+    ],
+    "bars": [
+     {
+      "key": {
+       "kind": "intraday",
+       "open": 1796742000000
+      },
+      "open": 100,
+      "high": 102,
+      "low": 99,
+      "close": 102,
+      "volume": null,
+      "finality": "provisional"
+     }
+    ],
+    "rule": "open = price with min observedAt (tie: lowest arrivalSeq); close = price with max observedAt (tie: highest arrivalSeq); dayVolume never summed"
+   }
+  },
+  {
+   "id": "GV-MD-04",
+   "invariant": [
+    "INV-MD-5"
+   ],
+   "title": "Observation older than late window does not mutate a final bar",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1min",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "policy": {
+    "lateWindowBuckets": 1
+   },
+   "steps": [
+    {
+     "applyHistory": {
+      "bars": [
+       {
+        "key": {
+         "kind": "intraday",
+         "open": 1796742000000
+        },
+        "open": 100,
+        "high": 101,
+        "low": 99,
+        "close": 100.5,
+        "volume": 900,
+        "finality": "final"
+       }
+      ]
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 103,
+      "observedAt": 1796742062000,
+      "arrivalSeq": 1
+     }
+    },
+    {
+     "applyObservation": {
+      "price": 90,
+      "observedAt": 1796742030000,
+      "arrivalSeq": 2
+     }
+    }
+   ],
+   "expect": {
+    "outcomes": [
+     {
+      "inserted": 1
+     },
+     "formingOpened",
+     {
+      "kind": "staleNeedsReconcile",
+      "range": {
+       "from": {
+        "kind": "intraday",
+        "open": 1796742000000
+       },
+       "to": {
+        "kind": "intraday",
+        "open": 1796742000000
+       }
+      }
+     }
+    ],
+    "finalBarUnchanged": {
+     "key": {
+      "kind": "intraday",
+      "open": 1796742000000
+     },
+     "close": 100.5,
+     "low": 99
+    }
+   }
+  },
+  {
+   "id": "GV-MD-05",
+   "invariant": [
+    "INV-MD-8"
+   ],
+   "title": "Calendar gap vs holiday",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1day",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "steps": [
+    {
+     "applyHistory": {
+      "bars": [
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-11-24"
+        },
+        "open": 50,
+        "high": 50,
+        "low": 50,
+        "close": 50,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-11-25"
+        },
+        "open": 51,
+        "high": 51,
+        "low": 51,
+        "close": 51,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-11-27"
+        },
+        "open": 52,
+        "high": 52,
+        "low": 52,
+        "close": 52,
+        "volume": 1000,
+        "finality": "final"
+       },
+       {
+        "key": {
+         "kind": "dated",
+         "date": "2026-12-01"
+        },
+        "open": 53,
+        "high": 53,
+        "low": 53,
+        "close": 53,
+        "volume": 1000,
+        "finality": "final"
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "barCount": 4,
+    "gaps": [
+     {
+      "fromDate": "2026-11-30",
+      "toDate": "2026-11-30",
+      "expectedCount": 1,
+      "cause": "missing_in_source"
+     }
+    ],
+    "notGaps": [
+     "2026-11-26 (holiday)",
+     "2026-11-28/29 (weekend)"
+    ],
+    "phantomBars": 0
+   }
+  },
+  {
+   "id": "GV-MD-06",
+   "invariant": [
+    "INV-MD-9",
+    "INV-MD-10"
+   ],
+   "title": "Invalid bars and foreign batches are rejected",
+   "seriesKey": {
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "interval": "1day",
+    "session": "regular",
+    "adjustment": "splits",
+    "sourceId": "fixture-demo"
+   },
+   "cases": [
+    {
+     "bar": {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-07"
+      },
+      "open": 100,
+      "high": 99,
+      "low": 98,
+      "close": 100,
+      "volume": 1,
+      "finality": "final"
+     },
+     "expectError": "invalid_bar"
+    },
+    {
+     "bar": {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-07"
+      },
+      "open": 100,
+      "high": 101,
+      "low": 98,
+      "close": "NaN",
+      "volume": 1,
+      "finality": "final"
+     },
+     "expectError": "invalid_bar"
+    },
+    {
+     "bar": {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-07"
+      },
+      "open": 100,
+      "high": 101,
+      "low": 98,
+      "close": 100,
+      "volume": -1,
+      "finality": "final"
+     },
+     "expectError": "invalid_bar"
+    },
+    {
+     "bar": {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-07"
+      },
+      "open": 0,
+      "high": 1,
+      "low": 0,
+      "close": 1,
+      "volume": 1,
+      "finality": "final"
+     },
+     "expectError": "invalid_bar"
+    },
+    {
+     "batchSeriesKey": {
+      "instrument": {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "interval": "1day",
+      "session": "regular",
+      "adjustment": "splits",
+      "sourceId": "fixture-demo"
+     },
+     "expectError": "series_key_mismatch"
+    }
+   ]
+  }
+ ]
+}

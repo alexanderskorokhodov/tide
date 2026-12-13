@@ -1,0 +1,59 @@
+{
+  "$comment": "Tide v0.1 module boundaries. Source of truth for test:architecture. See docs/architecture/04-dependency-rules.md. Status: PROPOSED.",
+  "version": 1,
+  "modules": {
+    "domain/shared":            { "paths": ["src/domain/shared/**"],            "publicEntry": "src/domain/shared/index.ts",      "layer": "domain" },
+    "domain/market-data":       { "paths": ["src/domain/market-data/**"],       "publicEntry": "src/domain/market-data/index.ts", "layer": "domain" },
+    "domain/charting":          { "paths": ["src/domain/charting/**"],          "publicEntry": "src/domain/charting/index.ts",    "layer": "domain" },
+    "domain/research":          { "paths": ["src/domain/research/**"],          "publicEntry": "src/domain/research/index.ts",    "layer": "domain" },
+    "application/ports":        { "paths": ["src/application/ports/**"],        "publicEntry": "src/application/ports/index.ts",  "layer": "application" },
+    "application/core":         { "paths": ["src/application/use-cases/**", "src/application/runtime/**", "src/application/persistence/**"], "layer": "application" },
+    "presentation/render-model":{ "paths": ["src/presentation/render-model/**"], "layer": "presentation" },
+    "presentation/ui":          { "paths": ["src/presentation/ui/**"],          "layer": "presentation", "env": "browser" },
+    "adapters/browser":         { "paths": ["src/adapters/browser/**"],         "layer": "adapter", "env": "browser" },
+    "adapters/fixtures":        { "paths": ["src/adapters/fixtures/**"],        "layer": "adapter" },
+    "adapters/http-client":     { "paths": ["src/adapters/http-client/**"],     "layer": "adapter", "env": "browser" },
+    "contracts/wire":           { "paths": ["src/contracts/wire/**"],           "layer": "contract" },
+    "sdk":                      { "paths": ["src/sdk/**"],                      "layer": "composition", "env": "browser" },
+    "playground":               { "paths": ["playground/**"],                   "layer": "host", "env": "browser" },
+    "server":                   { "paths": ["server/**"],                       "layer": "server", "env": "node" }
+  },
+  "allow": {
+    "domain/shared":             [],
+    "domain/market-data":        ["domain/shared"],
+    "domain/charting":           ["domain/shared", "domain/market-data"],
+    "domain/research":           ["domain/shared", "domain/market-data"],
+    "application/ports":         ["domain/shared", "domain/market-data", "domain/research"],
+    "application/core":          ["application/ports", "domain/shared", "domain/market-data", "domain/charting", "domain/research"],
+    "presentation/render-model": ["domain/shared", "domain/market-data", "domain/charting", "domain/research"],
+    "presentation/ui":           ["application/ports", "application/core", "presentation/render-model"],
+    "adapters/browser":          ["application/ports", "presentation/render-model", "domain/shared"],
+    "adapters/fixtures":         ["application/ports", "domain/shared", "domain/market-data", "domain/research"],
+    "adapters/http-client":      ["application/ports", "contracts/wire", "domain/shared", "domain/market-data", "domain/research"],
+    "contracts/wire":            [],
+    "sdk":                       ["application/ports", "application/core", "presentation/render-model", "presentation/ui", "adapters/browser", "adapters/fixtures", "adapters/http-client", "domain/shared", "domain/market-data", "domain/charting", "domain/research"],
+    "playground":                [],
+    "server":                    ["contracts/wire"]
+  },
+  "publicEntryRequired": ["domain/shared", "domain/market-data", "domain/charting", "domain/research", "application/ports"],
+  "playgroundAllowedFiles": ["src/sdk/index.ts", "src/sdk/fixtures.ts", "src/sdk/diagnostics.ts"],
+  "browserEntries": ["src/sdk/index.ts", "src/sdk/fixtures.ts", "src/sdk/diagnostics.ts", "playground/main.ts"],
+  "browserForbiddenReachable": ["server/**", "node:*"],
+  "externalPackages": {
+    "domain/*": [],
+    "application/*": [],
+    "presentation/render-model": [],
+    "contracts/wire": []
+  },
+  "forbiddenGlobals": {
+    "layers": ["domain", "application", "contract"],
+    "modulesAlso": ["presentation/render-model"],
+    "identifiers": ["window", "document", "globalThis", "self", "localStorage", "sessionStorage", "indexedDB", "fetch", "WebSocket", "XMLHttpRequest", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "performance", "navigator", "location", "process", "require", "Buffer", "HTMLElement", "CanvasRenderingContext2D", "ResizeObserver"],
+    "callPatterns": ["Date.now()", "new Date()", "Math.random()", "Intl.DateTimeFormat"]
+  },
+  "normalizationFormulaOwner": "domain/research",
+  "normalizationFormulaAllowlist": [],
+  "importForms": ["import", "import type", "export from", "export * from", "dynamic import()", "require()"],
+  "unresolvedImport": "fail",
+  "cycles": "fail"
+}

@@ -1,0 +1,304 @@
+{
+ "schema": "tide.calendar",
+ "version": 1,
+ "synthetic": true,
+ "$comment": "TEST calendar for golden vectors. Regular sessions 09:30-16:00 America/New_York, holidays and early closes DECLARED here as fixture input; not an authoritative exchange calendar. Weekends are implicit non-trading days.",
+ "mic": "XTST",
+ "zoneId": "America/New_York",
+ "from": "2026-10-26",
+ "to": "2026-12-31",
+ "holidays": [
+  {
+   "date": "2026-11-26",
+   "reason": "holiday"
+  },
+  {
+   "date": "2026-12-25",
+   "reason": "holiday"
+  }
+ ],
+ "sessions": [
+  {
+   "date": "2026-10-26",
+   "openUtcMs": 1793021400000,
+   "closeUtcMs": 1793044800000,
+   "early": false
+  },
+  {
+   "date": "2026-10-27",
+   "openUtcMs": 1793107800000,
+   "closeUtcMs": 1793131200000,
+   "early": false
+  },
+  {
+   "date": "2026-10-28",
+   "openUtcMs": 1793194200000,
+   "closeUtcMs": 1793217600000,
+   "early": false
+  },
+  {
+   "date": "2026-10-29",
+   "openUtcMs": 1793280600000,
+   "closeUtcMs": 1793304000000,
+   "early": false
+  },
+  {
+   "date": "2026-10-30",
+   "openUtcMs": 1793367000000,
+   "closeUtcMs": 1793390400000,
+   "early": false
+  },
+  {
+   "date": "2026-11-02",
+   "openUtcMs": 1793629800000,
+   "closeUtcMs": 1793653200000,
+   "early": false
+  },
+  {
+   "date": "2026-11-03",
+   "openUtcMs": 1793716200000,
+   "closeUtcMs": 1793739600000,
+   "early": false
+  },
+  {
+   "date": "2026-11-04",
+   "openUtcMs": 1793802600000,
+   "closeUtcMs": 1793826000000,
+   "early": false
+  },
+  {
+   "date": "2026-11-05",
+   "openUtcMs": 1793889000000,
+   "closeUtcMs": 1793912400000,
+   "early": false
+  },
+  {
+   "date": "2026-11-06",
+   "openUtcMs": 1793975400000,
+   "closeUtcMs": 1793998800000,
+   "early": false
+  },
+  {
+   "date": "2026-11-09",
+   "openUtcMs": 1794234600000,
+   "closeUtcMs": 1794258000000,
+   "early": false
+  },
+  {
+   "date": "2026-11-10",
+   "openUtcMs": 1794321000000,
+   "closeUtcMs": 1794344400000,
+   "early": false
+  },
+  {
+   "date": "2026-11-11",
+   "openUtcMs": 1794407400000,
+   "closeUtcMs": 1794430800000,
+   "early": false
+  },
+  {
+   "date": "2026-11-12",
+   "openUtcMs": 1794493800000,
+   "closeUtcMs": 1794517200000,
+   "early": false
+  },
+  {
+   "date": "2026-11-13",
+   "openUtcMs": 1794580200000,
+   "closeUtcMs": 1794603600000,
+   "early": false
+  },
+  {
+   "date": "2026-11-16",
+   "openUtcMs": 1794839400000,
+   "closeUtcMs": 1794862800000,
+   "early": false
+  },
+  {
+   "date": "2026-11-17",
+   "openUtcMs": 1794925800000,
+   "closeUtcMs": 1794949200000,
+   "early": false
+  },
+  {
+   "date": "2026-11-18",
+   "openUtcMs": 1795012200000,
+   "closeUtcMs": 1795035600000,
+   "early": false
+  },
+  {
+   "date": "2026-11-19",
+   "openUtcMs": 1795098600000,
+   "closeUtcMs": 1795122000000,
+   "early": false
+  },
+  {
+   "date": "2026-11-20",
+   "openUtcMs": 1795185000000,
+   "closeUtcMs": 1795208400000,
+   "early": false
+  },
+  {
+   "date": "2026-11-23",
+   "openUtcMs": 1795444200000,
+   "closeUtcMs": 1795467600000,
+   "early": false
+  },
+  {
+   "date": "2026-11-24",
+   "openUtcMs": 1795530600000,
+   "closeUtcMs": 1795554000000,
+   "early": false
+  },
+  {
+   "date": "2026-11-25",
+   "openUtcMs": 1795617000000,
+   "closeUtcMs": 1795640400000,
+   "early": false
+  },
+  {
+   "date": "2026-11-27",
+   "openUtcMs": 1795789800000,
+   "closeUtcMs": 1795802400000,
+   "early": true
+  },
+  {
+   "date": "2026-11-30",
+   "openUtcMs": 1796049000000,
+   "closeUtcMs": 1796072400000,
+   "early": false
+  },
+  {
+   "date": "2026-12-01",
+   "openUtcMs": 1796135400000,
+   "closeUtcMs": 1796158800000,
+   "early": false
+  },
+  {
+   "date": "2026-12-02",
+   "openUtcMs": 1796221800000,
+   "closeUtcMs": 1796245200000,
+   "early": false
+  },
+  {
+   "date": "2026-12-03",
+   "openUtcMs": 1796308200000,
+   "closeUtcMs": 1796331600000,
+   "early": false
+  },
+  {
+   "date": "2026-12-04",
+   "openUtcMs": 1796394600000,
+   "closeUtcMs": 1796418000000,
+   "early": false
+  },
+  {
+   "date": "2026-12-07",
+   "openUtcMs": 1796653800000,
+   "closeUtcMs": 1796677200000,
+   "early": false
+  },
+  {
+   "date": "2026-12-08",
+   "openUtcMs": 1796740200000,
+   "closeUtcMs": 1796763600000,
+   "early": false
+  },
+  {
+   "date": "2026-12-09",
+   "openUtcMs": 1796826600000,
+   "closeUtcMs": 1796850000000,
+   "early": false
+  },
+  {
+   "date": "2026-12-10",
+   "openUtcMs": 1796913000000,
+   "closeUtcMs": 1796936400000,
+   "early": false
+  },
+  {
+   "date": "2026-12-11",
+   "openUtcMs": 1796999400000,
+   "closeUtcMs": 1797022800000,
+   "early": false
+  },
+  {
+   "date": "2026-12-14",
+   "openUtcMs": 1797258600000,
+   "closeUtcMs": 1797282000000,
+   "early": false
+  },
+  {
+   "date": "2026-12-15",
+   "openUtcMs": 1797345000000,
+   "closeUtcMs": 1797368400000,
+   "early": false
+  },
+  {
+   "date": "2026-12-16",
+   "openUtcMs": 1797431400000,
+   "closeUtcMs": 1797454800000,
+   "early": false
+  },
+  {
+   "date": "2026-12-17",
+   "openUtcMs": 1797517800000,
+   "closeUtcMs": 1797541200000,
+   "early": false
+  },
+  {
+   "date": "2026-12-18",
+   "openUtcMs": 1797604200000,
+   "closeUtcMs": 1797627600000,
+   "early": false
+  },
+  {
+   "date": "2026-12-21",
+   "openUtcMs": 1797863400000,
+   "closeUtcMs": 1797886800000,
+   "early": false
+  },
+  {
+   "date": "2026-12-22",
+   "openUtcMs": 1797949800000,
+   "closeUtcMs": 1797973200000,
+   "early": false
+  },
+  {
+   "date": "2026-12-23",
+   "openUtcMs": 1798036200000,
+   "closeUtcMs": 1798059600000,
+   "early": false
+  },
+  {
+   "date": "2026-12-24",
+   "openUtcMs": 1798122600000,
+   "closeUtcMs": 1798135200000,
+   "early": true
+  },
+  {
+   "date": "2026-12-28",
+   "openUtcMs": 1798468200000,
+   "closeUtcMs": 1798491600000,
+   "early": false
+  },
+  {
+   "date": "2026-12-29",
+   "openUtcMs": 1798554600000,
+   "closeUtcMs": 1798578000000,
+   "early": false
+  },
+  {
+   "date": "2026-12-30",
+   "openUtcMs": 1798641000000,
+   "closeUtcMs": 1798664400000,
+   "early": false
+  },
+  {
+   "date": "2026-12-31",
+   "openUtcMs": 1798727400000,
+   "closeUtcMs": 1798750800000,
+   "early": false
+  }
+ ]
+}

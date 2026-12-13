@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Tide · Local Prototype v0.1 · Playground</title>
+    <link rel="stylesheet" href="./playground.css" />
+  </head>
+  <body>
+    <header class="pg-head">
+      <div>
+        <strong>Tide</strong> <span class="pg-muted">Local Prototype v0.1 · playground хоста (не часть UI библиотеки)</span>
+      </div>
+      <div class="pg-head-actions">
+        <label class="pg-muted">Источник
+          <select id="pg-source">
+            <option value="fixture">Fixture (Demo Data)</option>
+            <option value="twelvedata">Twelve Data (локальный адаптер)</option>
+          </select>
+        </label>
+        <button id="pg-dev-toggle" type="button" aria-expanded="false" aria-controls="pg-dev">Dev panel</button>
+        <a href="./harness.html">Harness (ручной ввод)</a>
+      </div>
+    </header>
+    <main class="pg-main">
+      <section class="pg-host" aria-label="Приложение хоста">
+        <div id="chart-1" class="pg-chart"></div>
+        <div id="chart-2-wrap" class="pg-chart-wrap" hidden>
+          <div class="pg-sub">Второй независимый экземпляр (свой storage key; общий data source)</div>
+          <div id="chart-2" class="pg-chart pg-chart-2"></div>
+        </div>
+      </section>
+      <aside id="pg-dev" class="pg-dev" hidden aria-label="Developer panel"></aside>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

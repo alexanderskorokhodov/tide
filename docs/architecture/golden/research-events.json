@@ -1,0 +1,449 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "cases": [
+  {
+   "id": "GV-EV-01",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "BMO on Monday after early-close Friday",
+   "event": {
+    "id": "e1",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-11-30",
+    "timing": "bmo",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-11-27",
+    "reactingSession": "2026-11-30",
+    "mixedSession": false
+   }
+  },
+  {
+   "id": "GV-EV-02",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "AMC before a holiday",
+   "event": {
+    "id": "e2",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-11-25",
+    "timing": "amc",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-11-25",
+    "reactingSession": "2026-11-27",
+    "plus1": "2026-11-30",
+    "mixedSession": false
+   }
+  },
+  {
+   "id": "GV-EV-03",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "AMC on Friday -> Monday",
+   "event": {
+    "id": "e3",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-12-11",
+    "timing": "amc",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-12-11",
+    "reactingSession": "2026-12-14"
+   }
+  },
+  {
+   "id": "GV-EV-04",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "BMO dated on a Saturday",
+   "event": {
+    "id": "e4",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-12-12",
+    "timing": "bmo",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-12-11",
+    "reactingSession": "2026-12-14"
+   }
+  },
+  {
+   "id": "GV-EV-05",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "During market hours -> mixed reacting session",
+   "event": {
+    "id": "e5",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-12-08",
+    "timing": "dmh",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-12-07",
+    "reactingSession": "2026-12-08",
+    "mixedSession": true
+   }
+  },
+  {
+   "id": "GV-EV-06",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "AMC across US DST end (2026-11-01); daily alignment uses trading dates, calendar instants shift",
+   "event": {
+    "id": "e6",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-10-30",
+    "timing": "amc",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-10-30",
+    "reactingSession": "2026-11-02",
+    "calendarCheck": {
+     "2026-10-30": {
+      "openUtcMs": 1793367000000,
+      "iso": "2026-10-30T13:30:00Z"
+     },
+     "2026-11-02": {
+      "openUtcMs": 1793629800000,
+      "iso": "2026-11-02T14:30:00Z"
+     }
+    }
+   }
+  },
+  {
+   "id": "GV-EV-06b",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "AMC on early-close Christmas Eve -> Monday after holiday",
+   "event": {
+    "id": "e6b",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-12-24",
+    "timing": "amc",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "baseSession": "2026-12-24",
+    "reactingSession": "2026-12-28"
+   }
+  },
+  {
+   "id": "GV-EV-05b",
+   "invariant": [
+    "INV-RC-9"
+   ],
+   "title": "DMH dated on a non-trading day is inconsistent",
+   "event": {
+    "id": "e5b",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-11-26",
+    "timing": "dmh",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "error": "timing_inconsistent",
+    "markerVisible": true,
+    "inComparison": false
+   }
+  },
+  {
+   "id": "GV-EV-07",
+   "invariant": [
+    "INV-RC-10"
+   ],
+   "title": "Unknown timing is not aligned",
+   "event": {
+    "id": "e7",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-12-08",
+    "timing": "unknown",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "expect": {
+    "error": "timing_unknown",
+    "markerVisible": true,
+    "inComparison": false
+   }
+  },
+  {
+   "id": "GV-EV-08",
+   "invariant": [
+    "INV-RC-10"
+   ],
+   "title": "Outside calendar / no calendar",
+   "cases": [
+    {
+     "event": {
+      "id": "e8",
+      "instrument": {
+       "symbol": "DEMOA",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "type": "earnings",
+      "date": "2027-01-15",
+      "timing": "bmo",
+      "provenance": {
+       "source": "fixture-demo",
+       "synthetic": true
+      }
+     },
+     "expectError": "outside_calendar_range"
+    },
+    {
+     "event": {
+      "id": "e8b",
+      "instrument": {
+       "symbol": "DEMOA",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "type": "earnings",
+      "date": "2026-12-08",
+      "timing": "bmo",
+      "provenance": {
+       "source": "fixture-demo",
+       "synthetic": true
+      }
+     },
+     "calendar": null,
+     "expectError": "calendar_unknown"
+    }
+   ]
+  },
+  {
+   "id": "GV-EV-09",
+   "invariant": [
+    "INV-RC-11"
+   ],
+   "title": "Trajectory with a missing session bar",
+   "event": {
+    "id": "e9",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-11-25",
+    "timing": "amc",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "window": {
+    "from": -1,
+    "to": 3
+   },
+   "dailyCloses": [
+    [
+     "2026-11-24",
+     198
+    ],
+    [
+     "2026-11-25",
+     200
+    ],
+    [
+     "2026-11-27",
+     210
+    ],
+    [
+     "2026-12-01",
+     190
+    ],
+    [
+     "2026-12-02",
+     205
+    ]
+   ],
+   "expect": {
+    "points": [
+     {
+      "k": -1,
+      "date": "2026-11-25",
+      "value": 0
+     },
+     {
+      "k": 0,
+      "date": "2026-11-27",
+      "value": 5
+     },
+     {
+      "k": 1,
+      "date": "2026-11-30",
+      "value": null,
+      "reason": "missing_bar"
+     },
+     {
+      "k": 2,
+      "date": "2026-12-01",
+      "value": -5
+     },
+     {
+      "k": 3,
+      "date": "2026-12-02",
+      "value": 2.5
+     }
+    ],
+    "reactionSummary": {
+     "change0": 5,
+     "changeTo": 2.5,
+     "window": {
+      "from": -1,
+      "to": 3
+     }
+    }
+   }
+  },
+  {
+   "id": "GV-EV-10",
+   "invariant": [
+    "INV-RC-11"
+   ],
+   "title": "Missing base session bar -> unavailable (no fallback to earlier close)",
+   "event": {
+    "id": "e10",
+    "instrument": {
+     "symbol": "DEMOA",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "type": "earnings",
+    "date": "2026-11-30",
+    "timing": "bmo",
+    "provenance": {
+     "source": "fixture-demo",
+     "synthetic": true
+    }
+   },
+   "dailyCloses": [
+    [
+     "2026-11-25",
+     200
+    ],
+    [
+     "2026-11-30",
+     206
+    ]
+   ],
+   "expect": {
+    "error": "base_missing",
+    "baseSession": "2026-11-27"
+   }
+  }
+ ]
+}

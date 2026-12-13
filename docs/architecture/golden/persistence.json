@@ -1,0 +1,219 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "cases": [
+  {
+   "id": "GV-PS-01",
+   "invariant": [
+    "INV-RC-13"
+   ],
+   "title": "Round trip",
+   "snapshot": {
+    "schema": "tide.research",
+    "version": 1,
+    "scope": "playground/local/main",
+    "research": {
+     "instrument": {
+      "symbol": "DEMOA",
+      "mic": "XTST",
+      "currency": "USD",
+      "assetType": "equity"
+     },
+     "interval": "1day",
+     "mode": "compareInstruments",
+     "anchor": {
+      "at": "2026-12-07",
+      "field": "close"
+     },
+     "commonBasePolicy": {
+      "maxLookbackSlots": 0
+     },
+     "comparisonInstruments": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "selectedEventId": null,
+     "comparedEventIds": [],
+     "eventWindow": {
+      "from": -1,
+      "to": 10
+     }
+    },
+    "view": {
+     "viewport": {
+      "mode": "range",
+      "from": {
+       "domain": "time",
+       "key": {
+        "kind": "dated",
+        "date": "2026-11-02"
+       }
+      },
+      "to": {
+       "domain": "time",
+       "key": {
+        "kind": "dated",
+        "date": "2026-12-11"
+       }
+      }
+     },
+     "chartType": "candles",
+     "priceScaleMode": "auto",
+     "panels": {
+      "volume": true,
+      "events": false,
+      "eventCompare": "closed"
+     }
+    }
+   },
+   "expect": "restore(snapshot) then save() produces deep-equal JSON; no bars, no API keys, no pixel/index fields"
+  },
+  {
+   "id": "GV-PS-02",
+   "invariant": [
+    "INV-RC-13"
+   ],
+   "title": "Corrupt / incompatible / invalid -> defaults + persistenceUnavailable",
+   "cases": [
+    {
+     "raw": "{not json",
+     "expect": {
+      "restored": "defaults",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "corrupt"
+      }
+     }
+    },
+    {
+     "raw": {
+      "schema": "tide.research",
+      "version": 99
+     },
+     "expect": {
+      "restored": "defaults",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "incompatible_schema"
+      }
+     }
+    },
+    {
+     "raw": {
+      "schema": "other",
+      "version": 1
+     },
+     "expect": {
+      "restored": "defaults",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "incompatible_schema"
+      }
+     }
+    },
+    {
+     "raw": "GV-PS-01 snapshot with anchor.at = 2026-02-30",
+     "expect": {
+      "restored": "defaults",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "invalid_state"
+      },
+      "partialApply": false
+     }
+    },
+    {
+     "storage": "throws on getItem (blocked)",
+     "expect": {
+      "restored": "defaults",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "storage_unavailable"
+      },
+      "chartUsable": true
+     }
+    },
+    {
+     "storage": "throws QuotaExceeded on setItem",
+     "expect": {
+      "saveStatus": "limited",
+      "event": {
+       "type": "persistenceUnavailable",
+       "reason": "quota"
+      },
+      "chartUsable": true
+     }
+    }
+   ]
+  },
+  {
+   "id": "GV-PS-03",
+   "title": "Host intent beats saved state",
+   "saved": "GV-PS-01 (DEMOA)",
+   "hostInitialIntent": {
+    "instrument": {
+     "symbol": "DEMOB",
+     "mic": "XTST",
+     "currency": "USD",
+     "assetType": "equity"
+    },
+    "force": true
+   },
+   "expect": {
+    "instrument": "DEMOB",
+    "anchorRestored": false,
+    "reason": "explicit host intent > compatible checkpoint > defaults"
+   }
+  },
+  {
+   "id": "GV-PS-04",
+   "title": "Two instances, two scopes, isolated",
+   "instances": [
+    {
+     "scope": "a"
+    },
+    {
+     "scope": "b"
+    }
+   ],
+   "steps": [
+    "a.pinAnchor(2026-12-07)",
+    "b.pinAnchor(2026-12-09)",
+    "reload both"
+   ],
+   "expect": {
+    "a": "2026-12-07",
+    "b": "2026-12-09"
+   }
+  },
+  {
+   "id": "GV-PS-05",
+   "title": "No write per pointer move / tick",
+   "steps": [
+    "200 pointermove",
+    "500 live observations",
+    "1 committed pan gesture"
+   ],
+   "expect": {
+    "storageWrites": 1,
+    "note": "write after commit/debounce only"
+   }
+  }
+ ]
+}

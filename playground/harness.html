@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tide · harness (manual ingestion, vanilla JS)</title>
+    <style>
+      body { margin: 0; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; padding: 12px; }
+      #chart { height: 420px; max-width: 900px; }
+      pre { font-size: 11px; background: #8881; padding: 6px; max-width: 900px; overflow: auto; }
+      button { margin: 4px 4px 4px 0; }
+    </style>
+  </head>
+  <body>
+    <p><a href="./index.html">← Playground</a> · Минимальная интеграция без dataSource: <code>setHistory</code> + <code>pushLiveUpdate</code>. Данные — синтетический ряд <strong>Demo Data</strong>, сгенерированный в этой странице.</p>
+    <div id="chart"></div>
+    <div>
+      <button id="push">pushLiveUpdate ×10</button>
+      <button id="dup">Повторить последнее обновление</button>
+      <button id="late">Позднее (старое) обновление</button>
+      <button id="anchor">setAnchor(30 баров назад)</button>
+      <button id="snap">getSnapshot</button>
+      <button id="destroy">destroy()</button>
+    </div>
+    <pre id="out"></pre>
+    <script type="module" src="./harness.ts"></script>
+  </body>
+</html>

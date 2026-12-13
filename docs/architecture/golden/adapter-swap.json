@@ -1,0 +1,172 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "$comment2": "Provider-shaped stub mimics the documented Twelve Data /time_series and /earnings response SHAPE (strings, descending order, exchange-local datetime). Values are synthetic.",
+ "cases": [
+  {
+   "id": "GV-AD-01",
+   "title": "Fixture adapter and provider-shaped stub yield identical domain bars and identical normalized results",
+   "providerStub": {
+    "endpoint": "/time_series",
+    "response": {
+     "meta": {
+      "symbol": "DEMOA",
+      "interval": "1day",
+      "currency": "USD",
+      "exchange_timezone": "America/New_York",
+      "exchange": "XTST",
+      "mic_code": "XTST",
+      "type": "Common Stock"
+     },
+     "values": [
+      {
+       "datetime": "2026-12-09",
+       "open": "99.00000",
+       "high": "99.00000",
+       "low": "99.00000",
+       "close": "99.00000",
+       "volume": "1000"
+      },
+      {
+       "datetime": "2026-12-08",
+       "open": "110.00000",
+       "high": "110.00000",
+       "low": "110.00000",
+       "close": "110.00000",
+       "volume": "1000"
+      },
+      {
+       "datetime": "2026-12-07",
+       "open": "100.00000",
+       "high": "100.00000",
+       "low": "100.00000",
+       "close": "100.00000",
+       "volume": "1000"
+      }
+     ],
+     "status": "ok"
+    }
+   },
+   "fixture": {
+    "bars": [
+     {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-07"
+      },
+      "open": 100,
+      "high": 100,
+      "low": 100,
+      "close": 100,
+      "volume": 1000,
+      "finality": "final"
+     },
+     {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-08"
+      },
+      "open": 110,
+      "high": 110,
+      "low": 110,
+      "close": 110,
+      "volume": 1000,
+      "finality": "final"
+     },
+     {
+      "key": {
+       "kind": "dated",
+       "date": "2026-12-09"
+      },
+      "open": 99,
+      "high": 99,
+      "low": 99,
+      "close": 99,
+      "volume": 1000,
+      "finality": "final"
+     }
+    ]
+   },
+   "expect": {
+    "domainBarsEqual": true,
+    "ascending": true,
+    "keyKind": "dated",
+    "normalizedFromAnchor20261207": {
+     "2026-12-08": 10,
+     "2026-12-09": -1
+    },
+    "domainFilesChanged": 0
+   }
+  },
+  {
+   "id": "GV-AD-02",
+   "title": "Earnings DTO translation in ACL",
+   "providerStub": {
+    "endpoint": "/earnings",
+    "response": {
+     "meta": {
+      "symbol": "DEMOA",
+      "exchange_timezone": "America/New_York"
+     },
+     "earnings": [
+      {
+       "date": "2026-10-29",
+       "time": "After Hours",
+       "eps_estimate": 1,
+       "eps_actual": 1.1
+      },
+      {
+       "date": "2026-07-30",
+       "time": "Pre Market"
+      },
+      {
+       "date": "2026-04-30",
+       "time": "Time Not Supplied"
+      }
+     ],
+     "status": "ok"
+    }
+   },
+   "expect": [
+    {
+     "date": "2026-10-29",
+     "timing": "amc"
+    },
+    {
+     "date": "2026-07-30",
+     "timing": "bmo"
+    },
+    {
+     "date": "2026-04-30",
+     "timing": "unknown"
+    }
+   ]
+  },
+  {
+   "id": "GV-AD-03",
+   "title": "Stale generation response is dropped",
+   "steps": [
+    "SetSeries(DEMOA) -> request g1 (slow)",
+    "SetSeries(DEMOB) -> request g2 (fast)",
+    "g2 resolves",
+    "g1 resolves late"
+   ],
+   "expect": {
+    "seriesShown": "DEMOB",
+    "storeMutationsFromG1": 0
+   }
+  }
+ ]
+}

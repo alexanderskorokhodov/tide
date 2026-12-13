@@ -1,0 +1,92 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "$comment2": "Slots K0..K99 are ordered X slots of one series. Position p in slot units: slot i occupies [i,i+1), center i+0.5. x_px = (p - left) * barSpacing, barSpacing = width / spanSlots.",
+ "cases": [
+  {
+   "id": "GV-CH-01",
+   "invariant": [
+    "INV-CH-2"
+   ],
+   "title": "Zoom keeps the domain point under cursor",
+   "slots": 100,
+   "viewport": {
+    "leftKey": "K50",
+    "leftFraction": 0,
+    "spanSlots": 50
+   },
+   "width": 1000,
+   "cursorPx": 510,
+   "factor": 2,
+   "expect": {
+    "viewport": {
+     "leftKey": "K62",
+     "leftFraction": 0.75,
+     "spanSlots": 25
+    },
+    "barSpacing": 40,
+    "slotUnderCursor": "K75",
+    "cursorPxAfter": 510,
+    "maxErrorPx": 0.5
+   }
+  },
+  {
+   "id": "GV-CH-02",
+   "invariant": [
+    "INV-CH-3"
+   ],
+   "title": "Resize keeps domain range",
+   "slots": 100,
+   "viewport": {
+    "leftKey": "K50",
+    "leftFraction": 0,
+    "spanSlots": 50
+   },
+   "width": 1000,
+   "resizeTo": 500,
+   "expect": {
+    "viewport": {
+     "leftKey": "K50",
+     "leftFraction": 0,
+     "spanSlots": 50
+    },
+    "barSpacing": 10
+   }
+  },
+  {
+   "id": "GV-CH-03",
+   "invariant": [
+    "INV-CH-4"
+   ],
+   "title": "Prepend keeps domain range",
+   "slots": 100,
+   "viewport": {
+    "leftKey": "K50",
+    "leftFraction": 0,
+    "spanSlots": 50
+   },
+   "prependSlots": 20,
+   "expect": {
+    "viewport": {
+     "leftKey": "K50",
+     "leftFraction": 0,
+     "spanSlots": 50
+    },
+    "leftKeyIndexAfter": 70,
+    "visibleKeys": "K50..K99"
+   }
+  }
+ ]
+}

@@ -1,0 +1,556 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "tolerance": {
+  "absolute": 1e-9
+ },
+ "units": {
+  "time": "UtcMillis integer ms",
+  "date": "TradingDate YYYY-MM-DD",
+  "percent": "Percent (5 = +5%)",
+  "pp": "PercentagePoints"
+ },
+ "calendarRef": "calendar-xtst-2026q4.json",
+ "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
+ "cases": [
+  {
+   "id": "GV-RC-01",
+   "invariant": [
+    "INV-RC-1"
+   ],
+   "title": "Fixed anchor normalization and return difference",
+   "series": {
+    "A": {
+     "key": {
+      "instrument": {
+       "symbol": "DEMOA",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "interval": "1day",
+      "session": "regular",
+      "adjustment": "splits",
+      "sourceId": "fixture-demo"
+     },
+     "closes": [
+      [
+       "2026-12-04",
+       95
+      ],
+      [
+       "2026-12-07",
+       100
+      ],
+      [
+       "2026-12-08",
+       110
+      ],
+      [
+       "2026-12-09",
+       99
+      ],
+      [
+       "2026-12-10",
+       104.5
+      ]
+     ]
+    },
+    "B": {
+     "key": {
+      "instrument": {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "interval": "1day",
+      "session": "regular",
+      "adjustment": "splits",
+      "sourceId": "fixture-demo"
+     },
+     "closes": [
+      [
+       "2026-12-04",
+       40
+      ],
+      [
+       "2026-12-07",
+       50
+      ],
+      [
+       "2026-12-08",
+       51
+      ],
+      [
+       "2026-12-09",
+       55
+      ],
+      [
+       "2026-12-10",
+       49
+      ]
+     ]
+    }
+   },
+   "anchor": {
+    "at": "2026-12-07",
+    "field": "close"
+   },
+   "policy": {
+    "maxLookbackSlots": 0
+   },
+   "expect": {
+    "resolvedBase": {
+     "date": "2026-12-07",
+     "values": {
+      "A": 100,
+      "B": 50
+     },
+     "shiftedFromIntent": false
+    },
+    "returns": {
+     "A": {
+      "2026-12-07": 0,
+      "2026-12-08": 10,
+      "2026-12-09": -1,
+      "2026-12-10": 4.5
+     },
+     "B": {
+      "2026-12-07": 0,
+      "2026-12-08": 2,
+      "2026-12-09": 10,
+      "2026-12-10": -2
+     }
+    },
+    "differencePp": {
+     "2026-12-07": 0,
+     "2026-12-08": 8,
+     "2026-12-09": -11,
+     "2026-12-10": 6.5
+    },
+    "excludedBefore": "returns are still defined for 2026-12-04 (A:-5, B:-20) — dates before the anchor are allowed, only the BASE may not come from the future"
+   }
+  },
+  {
+   "id": "GV-RC-01b",
+   "invariant": [
+    "INV-RC-1"
+   ],
+   "title": "MET-001 example",
+   "base": 80,
+   "value": 84,
+   "expectPercent": 5
+  },
+  {
+   "id": "GV-RC-02",
+   "invariant": [
+    "INV-RC-1"
+   ],
+   "title": "Invalid denominators",
+   "cases": [
+    {
+     "base": 0,
+     "value": 10,
+     "expectError": "invalid_base"
+    },
+    {
+     "base": -5,
+     "value": 10,
+     "expectError": "invalid_base"
+    },
+    {
+     "base": "NaN",
+     "value": 10,
+     "expectError": "invalid_base"
+    },
+    {
+     "base": 10,
+     "value": "Infinity",
+     "expectError": "invalid_value"
+    }
+   ]
+  },
+  {
+   "id": "GV-RC-03",
+   "invariant": [
+    "INV-RC-2",
+    "INV-MD-12",
+    "INV-CH-4"
+   ],
+   "title": "Invariance under pan, zoom, resize, prepend",
+   "series": "as GV-RC-01 but initially without 2026-12-04",
+   "anchor": {
+    "at": "2026-12-07",
+    "field": "close"
+   },
+   "operations": [
+    "panBy(-2 slots)",
+    "zoomAt(2026-12-08, 2.0)",
+    "resize(1000x600 -> 360x640)",
+    "prepend bars 2026-12-04 (A:95, B:40)"
+   ],
+   "expect": "returns and differencePp at 2026-12-07..2026-12-10 identical to GV-RC-01 after every operation; resolvedBase unchanged; resolveCommonBase call count unchanged by pan/zoom/resize"
+  },
+  {
+   "id": "GV-RC-04",
+   "invariant": [
+    "INV-RC-3",
+    "INV-RC-4"
+   ],
+   "title": "Common base: missing bar at intent, no future base",
+   "series": {
+    "A": {
+     "key": {
+      "instrument": {
+       "symbol": "DEMOA",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "interval": "1day",
+      "session": "regular",
+      "adjustment": "splits",
+      "sourceId": "fixture-demo"
+     },
+     "closes": [
+      [
+       "2026-12-04",
+       95
+      ],
+      [
+       "2026-12-07",
+       100
+      ],
+      [
+       "2026-12-08",
+       110
+      ],
+      [
+       "2026-12-09",
+       99
+      ],
+      [
+       "2026-12-10",
+       104.5
+      ]
+     ]
+    },
+    "B": {
+     "key": {
+      "instrument": {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      "interval": "1day",
+      "session": "regular",
+      "adjustment": "splits",
+      "sourceId": "fixture-demo"
+     },
+     "closes": [
+      [
+       "2026-12-04",
+       40
+      ],
+      [
+       "2026-12-08",
+       51
+      ],
+      [
+       "2026-12-09",
+       55
+      ],
+      [
+       "2026-12-10",
+       49
+      ]
+     ]
+    }
+   },
+   "anchor": {
+    "at": "2026-12-07",
+    "field": "close"
+   },
+   "variants": [
+    {
+     "policy": {
+      "maxLookbackSlots": 0
+     },
+     "expect": {
+      "error": "no_common_base",
+      "missingIn": [
+       "B"
+      ],
+      "suggestion": {
+       "date": "2026-12-04"
+      },
+      "neverSuggest": "2026-12-08"
+     }
+    },
+    {
+     "policy": {
+      "maxLookbackSlots": 1
+     },
+     "expect": {
+      "resolvedBase": {
+       "date": "2026-12-04",
+       "values": {
+        "A": 95,
+        "B": 40
+       },
+       "shiftedFromIntent": true
+      },
+      "returns": {
+       "A": {
+        "2026-12-08": 15.789473684210526,
+        "2026-12-09": 4.2105263157894735
+       },
+       "B": {
+        "2026-12-08": 27.5,
+        "2026-12-09": 37.5
+       }
+      },
+      "differencePp": {
+       "2026-12-08": -11.710526315789474
+      },
+      "exact": "A 2026-12-08 = 300/19; A 2026-12-09 = 80/19"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GV-RC-05",
+   "invariant": [
+    "INV-RC-5"
+   ],
+   "title": "Timeframe switch keeps or explains anchor semantics",
+   "calendarRef": "calendar-xtst-2026q4.json",
+   "variants": [
+    {
+     "from": "1day",
+     "anchor": {
+      "at": "2026-12-08",
+      "field": "close"
+     },
+     "to": "1h",
+     "hourlyBarsOf20261208": "last regular 1h bar opens 2026-12-08T20:30:00Z (15:30 ET) and its close equals the daily close 110",
+     "expect": {
+      "representation": "exact",
+      "baseCloseAt": 1796763600000,
+      "baseValue": 110
+     }
+    },
+    {
+     "from": "1h",
+     "anchor": {
+      "at": 1796747400000,
+      "interval": "1h",
+      "note": "bar opened 2026-12-08T16:30:00Z (11:30 ET), close at 17:30Z"
+     },
+     "to": "1day",
+     "expect": {
+      "representation": "coarsened",
+      "reason": "intraday_anchor_not_representable",
+      "suggestion": {
+       "at": "2026-12-07"
+      },
+      "applied": false,
+      "comparisonStatus": "needs_confirmation"
+     }
+    }
+   ]
+  },
+  {
+   "id": "GV-RC-06",
+   "invariant": [
+    "INV-RC-6"
+   ],
+   "title": "Comparison set validation",
+   "primary": {
+    "symbol": "DEMOA",
+    "mic": "XTST",
+    "currency": "USD",
+    "assetType": "equity"
+   },
+   "cases": [
+    {
+     "add": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "expect": "ok"
+    },
+    {
+     "add": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "EUR",
+       "assetType": "equity"
+      }
+     ],
+     "expectError": "currency_mismatch"
+    },
+    {
+     "add": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "withAdjustment": "none",
+     "expectError": "adjustment_mismatch"
+    },
+    {
+     "add": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "expectError": "duplicate_instrument"
+    },
+    {
+     "add": [
+      {
+       "symbol": "DEMOA",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "expectError": "is_primary"
+    },
+    {
+     "add": [
+      {
+       "symbol": "DEMOB",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      {
+       "symbol": "DEMOC",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      },
+      {
+       "symbol": "DEMOD",
+       "mic": "XTST",
+       "currency": "USD",
+       "assetType": "equity"
+      }
+     ],
+     "expectError": "too_many_instruments",
+     "limit": 2
+    }
+   ]
+  },
+  {
+   "id": "GV-RC-07",
+   "invariant": [
+    "INV-RC-7",
+    "INV-RC-8"
+   ],
+   "title": "Event comparison set validation and instrument switch",
+   "events": [
+    {
+     "id": "E1",
+     "date": "2026-01-29",
+     "timing": "amc"
+    },
+    {
+     "id": "E2",
+     "date": "2026-04-30",
+     "timing": "amc"
+    },
+    {
+     "id": "E3",
+     "date": "2026-07-30",
+     "timing": "amc"
+    },
+    {
+     "id": "E4",
+     "date": "2026-10-29",
+     "timing": "amc"
+    },
+    {
+     "id": "X1",
+     "instrument": "DEMOB",
+     "date": "2026-07-28",
+     "timing": "bmo"
+    }
+   ],
+   "selected": "E4",
+   "cases": [
+    {
+     "previous": [
+      "E1",
+      "E2",
+      "E3"
+     ],
+     "expect": "ok"
+    },
+    {
+     "previous": [
+      "E1",
+      "E1"
+     ],
+     "expectError": "duplicate_event"
+    },
+    {
+     "previous": [
+      "E4"
+     ],
+     "expectError": "not_previous"
+    },
+    {
+     "previous": [
+      "X1"
+     ],
+     "expectError": "instrument_mismatch"
+    },
+    {
+     "previous": [
+      "E1",
+      "E2",
+      "E3",
+      "E0"
+     ],
+     "expectError": "too_many_events",
+     "limit": 3
+    },
+    {
+     "thenChangeInstrument": "DEMOB",
+     "expect": {
+      "selectedEvent": null,
+      "comparedEvents": [],
+      "anchorIntentKept": true,
+      "domainEvents": [
+       "InstrumentChanged",
+       "EventComparisonChanged"
+      ]
+     }
+    }
+   ]
+  }
+ ]
+}

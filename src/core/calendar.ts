@@ -1,0 +1,107 @@
+/**
+ * Trading session calendar. The core never hard-codes an exchange schedule: a calendar
+ * description is supplied by the data source / host (see data/fixtures for the demo one).
+ */
+import { DAY, dateKey, isoDate, weekday, zonedToUtc } from './time';
+
+export interface CalendarSpec {
+  id: string;
+  timezone: string;
+  /** Regular session open/close, exchange-local 'HH:MM'. */
+  open: string;
+  close: string;
+  /** Non-trading weekdays, 0 = Sunday. */
+  weekend: number[];
+  /** Full-day closures, 'YYYY-MM-DD'. */
+  holidays: string[];
+  /** Early closes, 'YYYY-MM-DD' → 'HH:MM'. */
+  earlyCloses?: Record<string, string>;
+  /** Range the calendar is known to be valid for ('YYYY-MM-DD'). */
+  validFrom: string;
+  validTo: string;
+}
+
+function hm(s: string): [number, number] {
+  const [h, m] = s.split(':').map(Number);
+  return [h, m];
+}
+
+export class SessionCalendar {
+  readonly spec: CalendarSpec;
+  private readonly holidays: Set<number>;
+  private readonly validFrom: number;
+  private readonly validTo: number;
+  private readonly openCache = new Map<number, number>();
+  private readonly closeCache = new Map<number, number>();
+
+  constructor(spec: CalendarSpec) {
+    this.spec = spec;
+    this.holidays = new Set(spec.holidays.map(dateKey));
+    this.validFrom = dateKey(spec.validFrom);
+    this.validTo = dateKey(spec.validTo);
+  }
+
+  get timezone(): string {
+    return this.spec.timezone;
+  }
+
+  /** True when the date is inside the range this calendar describes. */
+  covers(key: number): boolean {
+    return key >= this.validFrom && key <= this.validTo;
+  }
+
+  isTradingDay(key: number): boolean {
+    if (this.spec.weekend.includes(weekday(key))) return false;
+    return !this.holidays.has(key);
+  }
+
+  /** First trading day strictly after key. */
+  nextTradingDay(key: number): number {
+    let k = key + DAY;
+    for (let i = 0; i < 30 && !this.isTradingDay(k); i++) k += DAY;
+    return k;
+  }
+
+  /** Last trading day strictly before key. */
+  prevTradingDay(key: number): number {
+    let k = key - DAY;
+    for (let i = 0; i < 30 && !this.isTradingDay(k); i++) k -= DAY;
+    return k;
+  }
+
+  /** Trading day `n` sessions away from a trading day (n may be negative). */
+  shiftTradingDays(key: number, n: number): number {
+    let k = key;
+    if (n > 0) for (let i = 0; i < n; i++) k = this.nextTradingDay(k);
+    else for (let i = 0; i < -n; i++) k = this.prevTradingDay(k);
+    return k;
+  }
+
+  sessionOpen(key: number): number {
+    let v = this.openCache.get(key);
+    if (v === undefined) {
+      const [h, m] = hm(this.spec.open);
+      v = zonedToUtc(key, h, m, this.spec.timezone);
+      this.openCache.set(key, v);
+    }
+    return v;
+  }
+
+  sessionClose(key: number): number {
+    let v = this.closeCache.get(key);
+    if (v === undefined) {
+      const early = this.spec.earlyCloses?.[isoDate(key)];
+      const [h, m] = hm(early ?? this.spec.close);
+      v = zonedToUtc(key, h, m, this.spec.timezone);
+      this.closeCache.set(key, v);
+    }
+    return v;
+  }
+
+  /** Trading days in [from, to] inclusive (date keys). */
+  tradingDaysBetween(from: number, to: number): number[] {
+    const out: number[] = [];
+    for (let k = from; k <= to; k += DAY) if (this.isTradingDay(k)) out.push(k);
+    return out;
+  }
+}
