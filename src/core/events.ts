@@ -14,20 +14,50 @@
  * Weekends/holidays come from the supplied calendar. Missing bars stay missing (null).
  * Results describe temporal association only, not causation.
  */
-import type { Bar, MarketEvent } from './types';
-import type { SessionCalendar } from './calendar';
-import { dateKey, isoDate } from './time';
-import { indexOfTime } from './series';
+import type { Bar, EarningsFigures, MarketEvent } from './shared';
+import type { SessionCalendar } from './market-data';
+import { dateKey, isoDate } from './shared';
+import { indexOfTime } from './market-data';
 import { pctChange } from './normalize';
 
+/** Machine-readable codes; the SDK words them per locale (ADR-0016). `detail`/`note` are English diagnostics. */
+export type AlignNoteCode = 'ex-date' | 'split-effective' | 'unknown-time' | 'non-trading-day' | 'during-session';
+export type AlignFailCode = 'outside-calendar' | 'dmh-non-trading-day' | 'unknown-timing';
+
 export type Alignment =
-  | { ok: true; base: number; react: number; note?: string }
-  | { ok: false; reason: 'unknown-timing' | 'outside-calendar'; detail: string };
+  | { ok: true; base: number; react: number; note?: string; noteCode?: AlignNoteCode }
+  | { ok: false; reason: 'unknown-timing' | 'outside-calendar'; code: AlignFailCode; detail: string };
 
 export function alignEvent(ev: MarketEvent, cal: SessionCalendar): Alignment {
   const D = dateKey(ev.date);
   if (!cal.covers(D)) {
-    return { ok: false, reason: 'outside-calendar', detail: 'Дата вне известного торгового календаря.' };
+    return { ok: false, reason: 'outside-calendar', code: 'outside-calendar', detail: 'The date is outside the known trading calendar.' };
+  }
+  if (ev.type === 'dividend' || ev.type === 'split') {
+    // ex-date / effective date: from that session's open the share trades without the dividend
+    // (or at the new share count) — base = previous close, reaction = that session
+    const react = cal.isTradingDay(D) ? D : cal.nextTradingDay(D);
+    return {
+      ok: true,
+      base: cal.prevTradingDay(react),
+      react,
+      note: ev.type === 'dividend' ? 'Ex-date: from this session’s open the share trades without the dividend.' : 'The split’s effective date.',
+      noteCode: ev.type === 'dividend' ? 'ex-date' : 'split-effective',
+    };
+  }
+  if (ev.timing === 'unknown' && ev.type !== 'earnings') {
+    // filing / rating / release without a time of day: measure from the close BEFORE that day so the
+    // reaction cannot be missed; session 0 may include trading before the publication
+    const react = cal.isTradingDay(D) ? D : cal.nextTradingDay(D);
+    return {
+      ok: true,
+      base: cal.prevTradingDay(react),
+      react,
+      note: cal.isTradingDay(D)
+        ? 'Publication time unknown: session 0 may include trading before the publication.'
+        : 'Published on a non-trading day: the reaction is the first session after it.',
+      noteCode: cal.isTradingDay(D) ? 'unknown-time' : 'non-trading-day',
+    };
   }
   switch (ev.timing) {
     case 'bmo': {
@@ -40,20 +70,22 @@ export function alignEvent(ev: MarketEvent, cal: SessionCalendar): Alignment {
     }
     case 'dmh': {
       if (!cal.isTradingDay(D)) {
-        return { ok: false, reason: 'unknown-timing', detail: 'Публикация «во время сессии» в неторговый день — время неоднозначно.' };
+        return { ok: false, reason: 'unknown-timing', code: 'dmh-non-trading-day', detail: 'Published "during the session" on a non-trading day — the timing is ambiguous.' };
       }
       return {
         ok: true,
         base: cal.prevTradingDay(D),
         react: D,
-        note: 'Публикация во время сессии: сессия 0 включает торговлю до публикации.',
+        note: 'Published during the session: session 0 includes trading before the publication.',
+        noteCode: 'during-session',
       };
     }
     default:
       return {
         ok: false,
         reason: 'unknown-timing',
-        detail: 'Время публикации неизвестно — нельзя определить первую реагирующую сессию без допущений.',
+        code: 'unknown-timing',
+        detail: 'Publication time unknown — the first reacting session cannot be determined without assumptions.',
       };
   }
 }
@@ -82,7 +114,7 @@ export type Trajectory =
       incomplete: boolean;
       note?: string;
     }
-  | { ok: false; eventId: string; reason: string; detail: string };
+  | { ok: false; eventId: string; reason: string; code: AlignFailCode | 'missing-base'; baseDay?: number; detail: string };
 
 /**
  * Trajectory of daily closes for sessions [pre .. post] (pre <= -1), relative to the event's
@@ -95,14 +127,16 @@ export function eventTrajectory(
   win: { pre: number; post: number },
 ): Trajectory {
   const a = alignEvent(ev, cal);
-  if (!a.ok) return { ok: false, eventId: ev.id, reason: a.reason, detail: a.detail };
+  if (!a.ok) return { ok: false, eventId: ev.id, reason: a.reason, code: a.code, detail: a.detail };
   const bi = indexOfTime(dailyBars, a.base);
   if (bi < 0) {
     return {
       ok: false,
       eventId: ev.id,
       reason: 'missing-base',
-      detail: `Нет close базовой сессии ${isoDate(a.base)} — событие нельзя нормализовать.`,
+      code: 'missing-base',
+      baseDay: a.base,
+      detail: `No close for the base session ${isoDate(a.base)} — the event cannot be normalised.`,
     };
   }
   const baseClose = dailyBars[bi].c;
@@ -147,4 +181,31 @@ export function previousEvents(all: readonly MarketEvent[], ev: MarketEvent): Ma
   return all
     .filter((e) => e.symbol === ev.symbol && e.type === ev.type && e.date < ev.date)
     .sort((a, b) => (a.date < b.date ? 1 : -1));
+}
+
+/** How the reported EPS compares with the consensus estimate. */
+export interface EpsSurprise {
+  actual: number;
+  estimate: number;
+  /** actual − estimate, currency per share. */
+  diff: number;
+  /** diff as % of |estimate| (the convention data vendors use); null when the estimate is 0. */
+  pct: number | null;
+  /** beat / miss, or inline when they match to the cent. */
+  verdict: 'beat' | 'miss' | 'inline';
+}
+
+/** EPS surprise of a release, or null when the actual or the estimate is not published. */
+export function epsSurprise(f: EarningsFigures | undefined): EpsSurprise | null {
+  if (!f || f.epsActual === null || f.epsEstimate === null) return null;
+  if (!Number.isFinite(f.epsActual) || !Number.isFinite(f.epsEstimate)) return null;
+  const diff = f.epsActual - f.epsEstimate;
+  const cents = Math.round(diff * 100);
+  return {
+    actual: f.epsActual,
+    estimate: f.epsEstimate,
+    diff,
+    pct: f.epsEstimate === 0 ? null : (diff / Math.abs(f.epsEstimate)) * 100,
+    verdict: cents > 0 ? 'beat' : cents < 0 ? 'miss' : 'inline',
+  };
 }

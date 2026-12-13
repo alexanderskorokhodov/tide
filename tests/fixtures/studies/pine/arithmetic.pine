@@ -1,0 +1,3 @@
+//@version=6
+indicator("Spread", overlay=false)
+plot(ta.ema(close, 12) - ta.ema(close, 26))

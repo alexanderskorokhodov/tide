@@ -1,0 +1,2 @@
+indicator("Legacy", overlay=true)
+plot(ta.sma(close, 10))

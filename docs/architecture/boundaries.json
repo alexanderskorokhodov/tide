@@ -2,43 +2,288 @@
   "$comment": "Tide v0.1 module boundaries. Source of truth for test:architecture. See docs/architecture/04-dependency-rules.md. Status: PROPOSED.",
   "version": 1,
   "modules": {
-    "domain/shared":            { "paths": ["src/domain/shared/**"],            "publicEntry": "src/domain/shared/index.ts",      "layer": "domain" },
-    "domain/market-data":       { "paths": ["src/domain/market-data/**"],       "publicEntry": "src/domain/market-data/index.ts", "layer": "domain" },
-    "domain/charting":          { "paths": ["src/domain/charting/**"],          "publicEntry": "src/domain/charting/index.ts",    "layer": "domain" },
-    "domain/research":          { "paths": ["src/domain/research/**"],          "publicEntry": "src/domain/research/index.ts",    "layer": "domain" },
-    "application/ports":        { "paths": ["src/application/ports/**"],        "publicEntry": "src/application/ports/index.ts",  "layer": "application" },
-    "application/core":         { "paths": ["src/application/use-cases/**", "src/application/runtime/**", "src/application/persistence/**"], "layer": "application" },
-    "presentation/render-model":{ "paths": ["src/presentation/render-model/**"], "layer": "presentation" },
-    "presentation/ui":          { "paths": ["src/presentation/ui/**"],          "layer": "presentation", "env": "browser" },
-    "adapters/browser":         { "paths": ["src/adapters/browser/**"],         "layer": "adapter", "env": "browser" },
-    "adapters/fixtures":        { "paths": ["src/adapters/fixtures/**"],        "layer": "adapter" },
-    "adapters/http-client":     { "paths": ["src/adapters/http-client/**"],     "layer": "adapter", "env": "browser" },
-    "contracts/wire":           { "paths": ["src/contracts/wire/**"],           "layer": "contract" },
-    "sdk":                      { "paths": ["src/sdk/**"],                      "layer": "composition", "env": "browser" },
-    "playground":               { "paths": ["playground/**"],                   "layer": "host", "env": "browser" },
-    "server":                   { "paths": ["server/**"],                       "layer": "server", "env": "node" }
+    "domain/shared": {
+      "paths": [
+        "src/domain/shared/**"
+      ],
+      "publicEntry": "src/domain/shared/index.ts",
+      "layer": "domain"
+    },
+    "domain/market-data": {
+      "paths": [
+        "src/domain/market-data/**"
+      ],
+      "publicEntry": "src/domain/market-data/index.ts",
+      "layer": "domain"
+    },
+    "domain/charting": {
+      "paths": [
+        "src/domain/charting/**"
+      ],
+      "publicEntry": "src/domain/charting/index.ts",
+      "layer": "domain"
+    },
+    "domain/research": {
+      "paths": [
+        "src/domain/research/**"
+      ],
+      "publicEntry": "src/domain/research/index.ts",
+      "layer": "domain"
+    },
+    "domain/signals": {
+      "$comment": "Signal Engine (ADR-0013): user rules over PriceObservations. Not part of research: signals never become MarketEvents.",
+      "paths": [
+        "src/domain/signals/**"
+      ],
+      "publicEntry": "src/domain/signals/index.ts",
+      "layer": "domain"
+    },
+    "domain/indicators": {
+      "$comment": "Native indicator engine (SMA, EMA, RSI, MACD, BB): pure, streaming confirmed/provisional state. Ported from Tide Extensions.",
+      "paths": [
+        "src/domain/indicators/**"
+      ],
+      "publicEntry": "src/domain/indicators/index.ts",
+      "layer": "domain"
+    },
+    "domain/appearance": {
+      "$comment": "ChartProfile: versioned, validated appearance + indicator configuration. Never market data, research state or credentials.",
+      "paths": [
+        "src/domain/appearance/**"
+      ],
+      "publicEntry": "src/domain/appearance/index.ts",
+      "layer": "domain"
+    },
+    "domain/compatibility": {
+      "$comment": "Import results and fidelity reports for external formats (Pine subset, Advanced Charts overrides).",
+      "paths": [
+        "src/domain/compatibility/**"
+      ],
+      "publicEntry": "src/domain/compatibility/index.ts",
+      "layer": "domain"
+    },
+    "application/ports": {
+      "paths": [
+        "src/application/ports/**"
+      ],
+      "publicEntry": "src/application/ports/index.ts",
+      "layer": "application"
+    },
+    "application/core": {
+      "paths": [
+        "src/application/use-cases/**",
+        "src/application/runtime/**",
+        "src/application/persistence/**"
+      ],
+      "layer": "application"
+    },
+    "presentation/render-model": {
+      "paths": [
+        "src/presentation/render-model/**"
+      ],
+      "layer": "presentation"
+    },
+    "presentation/ui": {
+      "paths": [
+        "src/presentation/ui/**"
+      ],
+      "layer": "presentation",
+      "env": "browser"
+    },
+    "adapters/browser": {
+      "paths": [
+        "src/adapters/browser/**"
+      ],
+      "layer": "adapter",
+      "env": "browser"
+    },
+    "adapters/fixtures": {
+      "paths": [
+        "src/adapters/fixtures/**"
+      ],
+      "layer": "adapter",
+      "$comment": "In-memory test doubles only; no product data mode (ADR-0011)."
+    },
+    "adapters/http-client": {
+      "paths": [
+        "src/adapters/http-client/**"
+      ],
+      "layer": "adapter",
+      "env": "browser"
+    },
+    "adapters/import-pine": {
+      "$comment": "Restricted Pine Script import: own lexer/parser, AST is data, nothing is executed.",
+      "paths": [
+        "src/adapters/import-pine/**"
+      ],
+      "layer": "adapter"
+    },
+    "adapters/import-tv": {
+      "$comment": "Documented TradingView Advanced Charts overrides → ChartProfile (synthetic configs only, no account data).",
+      "paths": [
+        "src/adapters/import-tv/**"
+      ],
+      "layer": "adapter"
+    },
+    "contracts/wire": {
+      "paths": [
+        "src/contracts/wire/**"
+      ],
+      "layer": "contract"
+    },
+    "sdk": {
+      "paths": [
+        "src/sdk/**"
+      ],
+      "layer": "composition",
+      "env": "browser"
+    },
+    "playground": {
+      "paths": [
+        "playground/**"
+      ],
+      "layer": "host",
+      "env": "browser"
+    },
+    "server": {
+      "paths": [
+        "server/**"
+      ],
+      "layer": "server",
+      "env": "node"
+    }
   },
   "allow": {
-    "domain/shared":             [],
-    "domain/market-data":        ["domain/shared"],
-    "domain/charting":           ["domain/shared", "domain/market-data"],
-    "domain/research":           ["domain/shared", "domain/market-data"],
-    "application/ports":         ["domain/shared", "domain/market-data", "domain/research"],
-    "application/core":          ["application/ports", "domain/shared", "domain/market-data", "domain/charting", "domain/research"],
-    "presentation/render-model": ["domain/shared", "domain/market-data", "domain/charting", "domain/research"],
-    "presentation/ui":           ["application/ports", "application/core", "presentation/render-model"],
-    "adapters/browser":          ["application/ports", "presentation/render-model", "domain/shared"],
-    "adapters/fixtures":         ["application/ports", "domain/shared", "domain/market-data", "domain/research"],
-    "adapters/http-client":      ["application/ports", "contracts/wire", "domain/shared", "domain/market-data", "domain/research"],
-    "contracts/wire":            [],
-    "sdk":                       ["application/ports", "application/core", "presentation/render-model", "presentation/ui", "adapters/browser", "adapters/fixtures", "adapters/http-client", "domain/shared", "domain/market-data", "domain/charting", "domain/research"],
-    "playground":                [],
-    "server":                    ["contracts/wire"]
+    "domain/shared": [],
+    "domain/market-data": [
+      "domain/shared"
+    ],
+    "domain/charting": [
+      "domain/shared",
+      "domain/market-data"
+    ],
+    "domain/research": [
+      "domain/shared",
+      "domain/market-data"
+    ],
+    "domain/signals": [
+      "domain/shared",
+      "domain/research"
+    ],
+    "domain/indicators": [
+      "domain/shared"
+    ],
+    "domain/appearance": [
+      "domain/shared",
+      "domain/indicators"
+    ],
+    "domain/compatibility": [
+      "domain/shared"
+    ],
+    "application/ports": [
+      "domain/shared",
+      "domain/market-data",
+      "domain/research"
+    ],
+    "application/core": [
+      "application/ports",
+      "domain/shared",
+      "domain/market-data",
+      "domain/charting",
+      "domain/research",
+      "domain/signals",
+      "domain/indicators",
+      "domain/appearance"
+    ],
+    "presentation/render-model": [
+      "domain/shared",
+      "domain/market-data",
+      "domain/charting",
+      "domain/research",
+      "domain/signals"
+    ],
+    "presentation/ui": [
+      "application/ports",
+      "application/core",
+      "presentation/render-model"
+    ],
+    "adapters/browser": [
+      "application/ports",
+      "presentation/render-model",
+      "domain/shared"
+    ],
+    "adapters/fixtures": [
+      "application/ports",
+      "domain/shared",
+      "domain/market-data",
+      "domain/research"
+    ],
+    "adapters/http-client": [
+      "application/ports",
+      "contracts/wire",
+      "domain/shared",
+      "domain/market-data",
+      "domain/research"
+    ],
+    "adapters/import-pine": [
+      "domain/shared",
+      "domain/indicators",
+      "domain/compatibility"
+    ],
+    "adapters/import-tv": [
+      "domain/shared",
+      "domain/appearance",
+      "domain/compatibility"
+    ],
+    "contracts/wire": [],
+    "sdk": [
+      "application/ports",
+      "application/core",
+      "presentation/render-model",
+      "presentation/ui",
+      "adapters/browser",
+      "adapters/fixtures",
+      "adapters/http-client",
+      "domain/shared",
+      "domain/market-data",
+      "domain/charting",
+      "domain/research",
+      "domain/signals",
+      "domain/indicators",
+      "domain/appearance",
+      "domain/compatibility",
+      "adapters/import-pine",
+      "adapters/import-tv"
+    ],
+    "playground": [],
+    "server": [
+      "contracts/wire"
+    ]
   },
-  "publicEntryRequired": ["domain/shared", "domain/market-data", "domain/charting", "domain/research", "application/ports"],
-  "playgroundAllowedFiles": ["src/sdk/index.ts", "src/sdk/fixtures.ts", "src/sdk/diagnostics.ts"],
-  "browserEntries": ["src/sdk/index.ts", "src/sdk/fixtures.ts", "src/sdk/diagnostics.ts", "playground/main.ts"],
-  "browserForbiddenReachable": ["server/**", "node:*"],
+  "publicEntryRequired": [
+    "domain/shared",
+    "domain/market-data",
+    "domain/charting",
+    "domain/research",
+    "domain/signals",
+    "application/ports",
+    "domain/indicators",
+    "domain/appearance",
+    "domain/compatibility"
+  ],
+  "playgroundAllowedFiles": [
+    "src/sdk/index.ts",
+    "src/sdk/diagnostics.ts"
+  ],
+  "browserEntries": [
+    "src/sdk/index.ts",
+    "src/sdk/diagnostics.ts",
+    "playground/main.ts"
+  ],
+  "browserForbiddenReachable": [
+    "server/**",
+    "node:*"
+  ],
   "externalPackages": {
     "domain/*": [],
     "application/*": [],
@@ -46,14 +291,143 @@
     "contracts/wire": []
   },
   "forbiddenGlobals": {
-    "layers": ["domain", "application", "contract"],
-    "modulesAlso": ["presentation/render-model"],
-    "identifiers": ["window", "document", "globalThis", "self", "localStorage", "sessionStorage", "indexedDB", "fetch", "WebSocket", "XMLHttpRequest", "setTimeout", "setInterval", "clearTimeout", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "performance", "navigator", "location", "process", "require", "Buffer", "HTMLElement", "CanvasRenderingContext2D", "ResizeObserver"],
-    "callPatterns": ["Date.now()", "new Date()", "Math.random()", "Intl.DateTimeFormat"]
+    "layers": [
+      "domain",
+      "application",
+      "contract"
+    ],
+    "modulesAlso": [
+      "presentation/render-model"
+    ],
+    "identifiers": [
+      "window",
+      "document",
+      "globalThis",
+      "self",
+      "localStorage",
+      "sessionStorage",
+      "indexedDB",
+      "fetch",
+      "WebSocket",
+      "XMLHttpRequest",
+      "setTimeout",
+      "setInterval",
+      "clearTimeout",
+      "clearInterval",
+      "requestAnimationFrame",
+      "cancelAnimationFrame",
+      "performance",
+      "navigator",
+      "location",
+      "process",
+      "require",
+      "Buffer",
+      "HTMLElement",
+      "CanvasRenderingContext2D",
+      "ResizeObserver"
+    ],
+    "callPatterns": [
+      "Date.now()",
+      "new Date()",
+      "Math.random()",
+      "Intl.DateTimeFormat"
+    ]
   },
   "normalizationFormulaOwner": "domain/research",
   "normalizationFormulaAllowlist": [],
-  "importForms": ["import", "import type", "export from", "export * from", "dynamic import()", "require()"],
+  "importForms": [
+    "import",
+    "import type",
+    "export from",
+    "export * from",
+    "dynamic import()",
+    "require()"
+  ],
   "unresolvedImport": "fail",
-  "cycles": "fail"
+  "cycles": "fail",
+  "currentLayout": {
+    "$comment": "TEMPORARY EXCEPTION (G2 deferred; ADR-0001, ADR-0008): maps the present src/ layout (core/data/render/…) onto the target modules so the SAME allow matrix is enforced today. Only paths and public entries are added here; `allow`, `publicEntryRequired`, `forbiddenGlobals` and the other rules are unchanged. Remove this block when files move to src/domain/*, src/application/*, src/adapters/*.",
+    "modules": {
+      "domain/shared": {
+        "paths": [
+          "src/core/types.ts",
+          "src/core/time.ts",
+          "src/core/shared.ts"
+        ],
+        "publicEntry": "src/core/shared.ts"
+      },
+      "domain/market-data": {
+        "paths": [
+          "src/core/calendar.ts",
+          "src/core/timeframes.ts",
+          "src/core/updateClassifier.ts",
+          "src/core/series.ts",
+          "src/core/receiptBars.ts",
+          "src/core/dataPresence.ts",
+          "src/core/market-data.ts"
+        ],
+        "publicEntry": "src/core/market-data.ts"
+      },
+      "domain/charting": {
+        "paths": [
+          "src/core/timeScale.ts",
+          "src/core/priceScale.ts",
+          "src/core/timeTicks.ts",
+          "src/core/charting.ts"
+        ],
+        "publicEntry": "src/core/charting.ts"
+      },
+      "domain/research": {
+        "paths": [
+          "src/core/normalize.ts",
+          "src/core/events.ts",
+          "src/core/eventEngine.ts",
+          "src/core/research.ts"
+        ],
+        "publicEntry": "src/core/research.ts"
+      },
+      "domain/signals": {
+        "paths": [
+          "src/core/signals.ts"
+        ],
+        "publicEntry": "src/core/signals.ts"
+      },
+      "application/ports": {
+        "paths": [
+          "src/data/source.ts"
+        ],
+        "publicEntry": "src/data/source.ts"
+      },
+      "application/core": {
+        "paths": [
+          "src/core/snapshot.ts",
+          "src/persistence/store.ts"
+        ]
+      },
+      "presentation/render-model": {
+        "paths": [
+          "src/view/**"
+        ]
+      },
+      "presentation/ui": {
+        "paths": [
+          "src/ui/**"
+        ]
+      },
+      "adapters/browser": {
+        "paths": [
+          "src/render/**",
+          "src/interaction/**",
+          "src/persistence/browserStorage.ts",
+          "src/platform/**"
+        ]
+      },
+      "adapters/http-client": {
+        "paths": [
+          "src/data/twelveDataSource.ts",
+          "src/data/calendars.ts"
+        ]
+      }
+    }
+  }
 }

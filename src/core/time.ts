@@ -1,6 +1,6 @@
 /**
- * Date-key and timezone helpers. Uses only the ECMAScript Intl API (available in browsers,
- * Node and other JS runtimes) — no DOM. Timezones are IANA names, never fixed offsets.
+ * Date keys and zone arithmetic. Pure: zone rules come in as a `ZoneRules` port, so the core
+ * needs no tz database and no Intl (portable to other runtimes).
  */
 
 export const MINUTE = 60_000;
@@ -27,24 +27,18 @@ export function weekday(key: number): number {
   return new Date(key).getUTCDay();
 }
 
-const dtfCache = new Map<string, Intl.DateTimeFormat>();
-function partsFormatter(tz: string): Intl.DateTimeFormat {
-  let f = dtfCache.get(tz);
-  if (!f) {
-    f = new Intl.DateTimeFormat('en-US', {
-      timeZone: tz,
-      hourCycle: 'h23',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    });
-    dtfCache.set(tz, f);
-  }
-  return f;
+/**
+ * Time-zone rules of one zone, supplied by a platform adapter (e.g. IANA rules via Intl in the
+ * browser, or a tz database on another platform). The core never reads a tz database itself.
+ */
+export interface ZoneRules {
+  readonly id: string;
+  /** Offset of local wall-clock time from UTC at the given instant, ms (UTC−5 → −18 000 000). */
+  offsetMs(utcMs: number): number;
 }
+
+/** UTC needs no tz database. */
+export const UTC_ZONE: ZoneRules = { id: 'UTC', offsetMs: () => 0 };
 
 export interface ZonedParts {
   y: number;
@@ -55,31 +49,23 @@ export interface ZonedParts {
   ss: number;
 }
 
-export function zonedParts(utcMs: number, tz: string): ZonedParts {
-  const parts = partsFormatter(tz).formatToParts(new Date(utcMs));
-  const get = (t: string) => Number(parts.find((p) => p.type === t)?.value ?? 0);
-  return { y: get('year'), m: get('month'), d: get('day'), hh: get('hour') % 24, mm: get('minute'), ss: get('second') };
+export function zonedParts(utcMs: number, zone: ZoneRules): ZonedParts {
+  const d = new Date(utcMs + zone.offsetMs(utcMs));
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), hh: d.getUTCHours(), mm: d.getUTCMinutes(), ss: d.getUTCSeconds() };
 }
 
-/** Offset (ms) of tz relative to UTC at the given instant. */
-export function tzOffset(utcMs: number, tz: string): number {
-  const p = zonedParts(utcMs, tz);
-  const asUtc = Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm, p.ss);
-  return asUtc - Math.floor(utcMs / 1000) * 1000;
-}
-
-/** Wall-clock time (date key + hh:mm in tz) → UTC instant. DST-safe for regular session hours. */
-export function zonedToUtc(dayKey: number, hh: number, mm: number, tz: string): number {
+/** Wall-clock time (date key + hh:mm in the zone) → UTC instant. DST-safe for regular session hours. */
+export function zonedToUtc(dayKey: number, hh: number, mm: number, zone: ZoneRules): number {
   const guess = dayKey + hh * HOUR + mm * MINUTE;
-  const off1 = tzOffset(guess, tz);
+  const off1 = zone.offsetMs(guess);
   let utc = guess - off1;
-  const off2 = tzOffset(utc, tz);
+  const off2 = zone.offsetMs(utc);
   if (off2 !== off1) utc = guess - off2;
   return utc;
 }
 
 /** Exchange-local date key of an instant. */
-export function localDateKey(utcMs: number, tz: string): number {
-  const p = zonedParts(utcMs, tz);
-  return Date.UTC(p.y, p.m - 1, p.d);
+export function localDateKey(utcMs: number, zone: ZoneRules): number {
+  const local = utcMs + zone.offsetMs(utcMs);
+  return local - (((local % DAY) + DAY) % DAY);
 }

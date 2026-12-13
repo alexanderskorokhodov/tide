@@ -1,0 +1,500 @@
+{
+ "schema": "tide.golden",
+ "version": 1,
+ "synthetic": true,
+ "$comment": "Market update classifier (domain/market-data). Expected decisions and final bars written by hand from the rules in ADR-0014, independent of the implementation. Calendar: 24x7 UTC, interval 1min. B0 = 2026-12-07T14:30:00Z = 1796653800000; one bucket = 60000 ms. Each step: classify against the series as it stands, then apply. 'official' = final history; 'provisional' = locally formed / unconfirmed.",
+ "units": {
+  "time": "UtcMillis integer ms",
+  "price": "quote currency"
+ },
+ "calendar": {
+  "id": "UTC-24x7",
+  "timezone": "UTC",
+  "open": "00:00",
+  "close": "24:00",
+  "weekend": [],
+  "holidays": [],
+  "validFrom": "1970-01-01",
+  "validTo": "2100-12-31"
+ },
+ "interval": "1min",
+ "cases": [
+  {
+   "id": "GV-UC-01",
+   "title": "Live observations: append, newer, duplicate, late, same-timestamp tie, stream gap, invalid, unknown older bucket",
+   "ordering": {
+    "sameTimestamp": "last-arrival-wins"
+   },
+   "steps": [
+    {
+     "observation": {
+      "price": 100,
+      "time": 1796653801000
+     },
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 101,
+      "time": 1796653805000
+     },
+     "expect": {
+      "outcome": "replace",
+      "reason": "newer-observation",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 101,
+      "time": 1796653805000
+     },
+     "expect": {
+      "outcome": "duplicate",
+      "reason": "same-observation"
+     }
+    },
+    {
+     "observation": {
+      "price": 99,
+      "time": 1796653803000
+     },
+     "expect": {
+      "outcome": "late",
+      "reason": "older-observation",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 102,
+      "time": 1796653805000
+     },
+     "expect": {
+      "outcome": "replace",
+      "reason": "same-time-arrival-order",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 103,
+      "time": 1796653982000
+     },
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653980000,
+      "index": 1,
+      "streamGapFrom": 1796653860000
+     }
+    },
+    {
+     "observation": {
+      "price": 0,
+      "time": 1796653983000
+     },
+     "expect": {
+      "outcome": "reject",
+      "reason": "invalid-price"
+     }
+    },
+    {
+     "observation": {
+      "price": 98,
+      "time": 1796653870000
+     },
+     "expect": {
+      "outcome": "reconcile",
+      "reason": "unknown-bucket",
+      "t": 1796653860000,
+      "index": -1
+     }
+    }
+   ],
+   "expectBars": [
+    {
+     "t": 1796653800000,
+     "o": 100,
+     "h": 102,
+     "l": 99,
+     "c": 102,
+     "v": null,
+     "provisional": true
+    },
+    {
+     "t": 1796653980000,
+     "o": 103,
+     "h": 103,
+     "l": 103,
+     "c": 103,
+     "v": null,
+     "provisional": true
+    }
+   ],
+   "$note": "No bar for the skipped buckets 14:31 and 14:32: the gap stays a gap (no carried-forward close, no zero volume)."
+  },
+  {
+   "id": "GV-UC-02",
+   "title": "Same timestamp under the first-arrival-wins policy: the later arrival only extends the range",
+   "ordering": {
+    "sameTimestamp": "first-arrival-wins"
+   },
+   "steps": [
+    {
+     "observation": {
+      "price": 100,
+      "time": 1796653801000
+     },
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 101,
+      "time": 1796653801000
+     },
+     "expect": {
+      "outcome": "late",
+      "reason": "same-time-arrival-order",
+      "t": 1796653800000,
+      "index": 0
+     }
+    }
+   ],
+   "expectBars": [
+    {
+     "t": 1796653800000,
+     "o": 100,
+     "h": 101,
+     "l": 100,
+     "c": 100,
+     "v": null,
+     "provisional": true
+    }
+   ]
+  },
+  {
+   "id": "GV-UC-03",
+   "title": "History and corrections: identical, official correction, provisional never downgrades official, prepend/insert, invalid",
+   "ordering": {
+    "sameTimestamp": "last-arrival-wins"
+   },
+   "steps": [
+    {
+     "bar": {
+      "t": 1796653800000,
+      "o": 100,
+      "h": 101,
+      "l": 99,
+      "c": 100.5,
+      "v": 1000
+     },
+     "official": true,
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 150,
+      "time": 1796653830000
+     },
+     "expect": {
+      "outcome": "reconcile",
+      "reason": "official-bucket",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653800000,
+      "o": 100,
+      "h": 101,
+      "l": 99,
+      "c": 100.5,
+      "v": 1000
+     },
+     "official": true,
+     "expect": {
+      "outcome": "duplicate",
+      "reason": "identical-bar",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653800000,
+      "o": 100,
+      "h": 101,
+      "l": 99,
+      "c": 100.7,
+      "v": 1000
+     },
+     "official": true,
+     "expect": {
+      "outcome": "replace",
+      "reason": "official-correction",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653800000,
+      "o": 100,
+      "h": 110,
+      "l": 99,
+      "c": 110,
+      "v": null
+     },
+     "official": false,
+     "expect": {
+      "outcome": "reconcile",
+      "reason": "provisional-over-official",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 101,
+      "time": 1796653861000
+     },
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653860000,
+      "index": 1
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653860000,
+      "o": 101,
+      "h": 101.2,
+      "l": 100.9,
+      "c": 101.1,
+      "v": 500
+     },
+     "official": true,
+     "expect": {
+      "outcome": "replace",
+      "reason": "official-over-provisional",
+      "t": 1796653860000,
+      "index": 1
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653740000,
+      "o": 99,
+      "h": 100,
+      "l": 98.5,
+      "c": 99.5,
+      "v": 800
+     },
+     "official": true,
+     "expect": {
+      "outcome": "append",
+      "reason": "prepend",
+      "t": 1796653740000,
+      "index": 0
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653680000,
+      "o": 99,
+      "h": 99,
+      "l": 99,
+      "c": 99,
+      "v": null
+     },
+     "official": false,
+     "expect": {
+      "outcome": "reconcile",
+      "reason": "unknown-bucket",
+      "t": 1796653680000,
+      "index": -1
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653920000,
+      "o": 100,
+      "h": 99,
+      "l": 98,
+      "c": 100,
+      "v": 1
+     },
+     "official": true,
+     "expect": {
+      "outcome": "reject",
+      "reason": "invalid-bar"
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653980000,
+      "o": 101.1,
+      "h": 101.5,
+      "l": 101,
+      "c": 101.4,
+      "v": 400
+     },
+     "official": true,
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653980000,
+      "index": 3
+     }
+    },
+    {
+     "bar": {
+      "t": 1796653920000,
+      "o": 101.1,
+      "h": 101.3,
+      "l": 100.8,
+      "c": 101.2,
+      "v": 300
+     },
+     "official": true,
+     "expect": {
+      "outcome": "append",
+      "reason": "insert",
+      "t": 1796653920000,
+      "index": 3
+     }
+    }
+   ],
+   "expectBars": [
+    {
+     "t": 1796653740000,
+     "o": 99,
+     "h": 100,
+     "l": 98.5,
+     "c": 99.5,
+     "v": 800
+    },
+    {
+     "t": 1796653800000,
+     "o": 100,
+     "h": 101,
+     "l": 99,
+     "c": 100.7,
+     "v": 1000
+    },
+    {
+     "t": 1796653860000,
+     "o": 101,
+     "h": 101.2,
+     "l": 100.9,
+     "c": 101.1,
+     "v": 500
+    },
+    {
+     "t": 1796653920000,
+     "o": 101.1,
+     "h": 101.3,
+     "l": 100.8,
+     "c": 101.2,
+     "v": 300
+    },
+    {
+     "t": 1796653980000,
+     "o": 101.1,
+     "h": 101.5,
+     "l": 101,
+     "c": 101.4,
+     "v": 400
+    }
+   ]
+  },
+  {
+   "id": "GV-UC-04",
+   "title": "Coarse source timestamps: price returns within one stamp (all observations stamped with the same whole minute)",
+   "ordering": {
+    "sameTimestamp": "last-arrival-wins"
+   },
+   "$note": "Observed on the Twelve Data stream 2026-12-13 (whole-minute timestamps, ~1 price/s, prices returning to an earlier value within the stamp). Under last-arrival-wins a seen (time, price) that would change the forming close is a new observation, not a duplicate; an exact repeat of the current close stays a duplicate. Accepted trade-off: a genuine re-delivery after a different price in the same stamp also moves the close — indistinguishable without a finer timestamp or a sequence id.",
+   "steps": [
+    {
+     "observation": {
+      "price": 100.73,
+      "time": 1796653800000
+     },
+     "expect": {
+      "outcome": "append",
+      "reason": "new-bucket",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 100.72,
+      "time": 1796653800000
+     },
+     "expect": {
+      "outcome": "replace",
+      "reason": "same-time-arrival-order",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 100.73,
+      "time": 1796653800000
+     },
+     "expect": {
+      "outcome": "replace",
+      "reason": "same-time-arrival-order",
+      "t": 1796653800000,
+      "index": 0
+     }
+    },
+    {
+     "observation": {
+      "price": 100.73,
+      "time": 1796653800000
+     },
+     "expect": {
+      "outcome": "duplicate",
+      "reason": "same-observation"
+     }
+    }
+   ],
+   "expectBars": [
+    {
+     "t": 1796653800000,
+     "o": 100.73,
+     "h": 100.73,
+     "l": 100.72,
+     "c": 100.73,
+     "v": null,
+     "provisional": true
+    }
+   ]
+  }
+ ]
+}

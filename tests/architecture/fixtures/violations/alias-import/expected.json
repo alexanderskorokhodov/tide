@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-01",
+  "why": "domain → adapter through a tsconfig paths alias (found only because aliases are resolved, R-12)"
+}

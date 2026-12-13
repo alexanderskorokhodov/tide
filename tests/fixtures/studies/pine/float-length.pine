@@ -1,0 +1,3 @@
+//@version=6
+indicator("Float len", overlay=true)
+plot(ta.ema(close, 20.5))

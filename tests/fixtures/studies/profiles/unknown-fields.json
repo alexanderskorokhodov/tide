@@ -1,0 +1,9 @@
+{
+  "format": "tide.chart-profile",
+  "schemaVersion": 2,
+  "name": "Has extras",
+  "theme": { "mode": "light", "colors": { "background": "#fff", "watermark": "#eee" }, "fontFamily": "Comic Sans" },
+  "chart": { "type": "candles", "hollow": true },
+  "drawings": [ { "type": "trendline" } ],
+  "indicators": [ { "id": "vw", "spec": { "params": { "kind": "VWAP", "anchor": "session" } } } ]
+}

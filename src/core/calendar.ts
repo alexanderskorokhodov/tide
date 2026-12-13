@@ -2,7 +2,7 @@
  * Trading session calendar. The core never hard-codes an exchange schedule: a calendar
  * description is supplied by the data source / host (see data/calendars.ts).
  */
-import { DAY, dateKey, isoDate, weekday, zonedToUtc } from './time';
+import { DAY, dateKey, isoDate, weekday, zonedToUtc, type ZoneRules } from './shared';
 
 export interface CalendarSpec {
   id: string;
@@ -21,6 +21,31 @@ export interface CalendarSpec {
   validTo: string;
 }
 
+/**
+ * Extends a published calendar backwards with sessions observed in official daily history: before
+ * `validFrom`, a weekday with no daily bar is taken as a market holiday and the calendar becomes
+ * valid from the first bar. Early closes are unknown there (daily alignment does not need them).
+ * A vendor gap would also read as a holiday — hence a distinct id, so the UI can say so.
+ */
+export function extendWithHistory(spec: CalendarSpec, dailyKeys: readonly number[]): CalendarSpec {
+  const from = dateKey(spec.validFrom);
+  const keys = dailyKeys.filter((k) => k < from);
+  if (keys.length < 20) return spec;
+  const have = new Set(keys);
+  const first = keys[0];
+  const extra: string[] = [];
+  for (let k = first; k < from; k += DAY) {
+    if (spec.weekend.includes(weekday(k))) continue;
+    if (!have.has(k)) extra.push(isoDate(k));
+  }
+  return {
+    ...spec,
+    id: `${spec.id} + sessions from daily history since ${isoDate(first)}`,
+    holidays: [...extra, ...spec.holidays],
+    validFrom: isoDate(first),
+  };
+}
+
 function hm(s: string): [number, number] {
   const [h, m] = s.split(':').map(Number);
   return [h, m];
@@ -34,8 +59,13 @@ export class SessionCalendar {
   private readonly openCache = new Map<number, number>();
   private readonly closeCache = new Map<number, number>();
 
-  constructor(spec: CalendarSpec) {
+  /** Zone rules for `spec.timezone`, supplied by the caller (a platform adapter). */
+  readonly zone: ZoneRules;
+
+  constructor(spec: CalendarSpec, zone: ZoneRules) {
+    if (zone.id !== spec.timezone) throw new Error(`SessionCalendar: zone ${zone.id} does not match calendar timezone ${spec.timezone}`);
     this.spec = spec;
+    this.zone = zone;
     this.holidays = new Set(spec.holidays.map(dateKey));
     this.validFrom = dateKey(spec.validFrom);
     this.validTo = dateKey(spec.validTo);
@@ -81,7 +111,7 @@ export class SessionCalendar {
     let v = this.openCache.get(key);
     if (v === undefined) {
       const [h, m] = hm(this.spec.open);
-      v = zonedToUtc(key, h, m, this.spec.timezone);
+      v = zonedToUtc(key, h, m, this.zone);
       this.openCache.set(key, v);
     }
     return v;
@@ -92,7 +122,7 @@ export class SessionCalendar {
     if (v === undefined) {
       const early = this.spec.earlyCloses?.[isoDate(key)];
       const [h, m] = hm(early ?? this.spec.close);
-      v = zonedToUtc(key, h, m, this.spec.timezone);
+      v = zonedToUtc(key, h, m, this.zone);
       this.closeCache.set(key, v);
     }
     return v;

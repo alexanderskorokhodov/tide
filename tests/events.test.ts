@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { SessionCalendar } from '../src/core/calendar';
 import { XNYS } from '../src/data/calendars';
-import { alignEvent, eventTrajectory, previousEvents, reactionSummary } from '../src/core/events';
+import { ianaZone } from '../src/platform/zone';
+import { alignEvent, epsSurprise, eventTrajectory, previousEvents, reactionSummary } from '../src/core/events';
 import { dateKey, isoDate } from '../src/core/time';
 import type { Bar, MarketEvent } from '../src/core/types';
 
-const cal = new SessionCalendar(XNYS);
+const cal = new SessionCalendar(XNYS, ianaZone(XNYS.timezone));
 const ev = (date: string, timing: MarketEvent['timing'], id = date): MarketEvent => ({ id, symbol: 'X', type: 'earnings', date, timing, source: 'test' });
 const sessions = (e: MarketEvent) => {
   const a = alignEvent(e, cal);
@@ -88,5 +89,31 @@ describe('event trajectories', () => {
   it('previous events: same symbol and type, strictly earlier, newest first', () => {
     const all = [ev('2026-01-29', 'amc', 'a'), ev('2026-04-02', 'amc', 'b'), ev('2026-07-23', 'bmo', 'c'), { ...ev('2026-05-01', 'amc', 'z'), symbol: 'Y' }];
     expect(previousEvents(all, all[2]).map((e) => e.id)).toEqual(['b', 'a']);
+  });
+});
+
+describe('EPS surprise (domain/research)', () => {
+  // live Twelve Data /earnings for AAPL, 2026-12-13: [estimate, actual, provider surprise_prc]
+  const live: [number, number, number][] = [
+    [1.98, 2.1, 6.06],
+    [1.89, 2.02, 6.88],
+    [1.94, 2.01, 3.61],
+    [2.67, 2.84, 6.37],
+    [1.77, 1.85, 4.52],
+  ];
+  it('matches the provider surprise % (diff / |estimate|) on live AAPL figures', () => {
+    for (const [est, act, prc] of live) {
+      const s = epsSurprise({ epsActual: act, epsEstimate: est, currency: 'USD' })!;
+      expect(s.verdict).toBe('beat');
+      expect(s.pct!).toBeCloseTo(prc, 2);
+    }
+  });
+  it('miss, in-line to the cent, negative estimate, missing figures', () => {
+    expect(epsSurprise({ epsActual: 0.9, epsEstimate: 1, currency: 'USD' })).toMatchObject({ verdict: 'miss' });
+    expect(epsSurprise({ epsActual: 1.0004, epsEstimate: 1, currency: 'USD' })?.verdict).toBe('inline');
+    expect(epsSurprise({ epsActual: -0.1, epsEstimate: -0.2, currency: 'USD' })?.pct).toBeCloseTo(50, 9);
+    expect(epsSurprise({ epsActual: 0.1, epsEstimate: 0, currency: 'USD' })?.pct).toBeNull();
+    expect(epsSurprise({ epsActual: null, epsEstimate: 1, currency: 'USD' })).toBeNull();
+    expect(epsSurprise(undefined)).toBeNull();
   });
 });

@@ -1,0 +1,1 @@
+{ "format": "tide.chart-profile", "schemaVersion": 2, "theme": { "mode": "sepia", "grid": { "vertical": { "visible": "yes" } } }, "timeScale": { "barSpacingPx": 500, "rightOffsetBars": -1 }, "indicators": [ { "id": "Bad Id!" }, { "id": "a", "spec": { "params": { "kind": "SMA", "period": 0 } } }, { "id": "a", "spec": { "params": { "kind": "SMA" } } } ] }

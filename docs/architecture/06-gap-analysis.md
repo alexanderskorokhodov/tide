@@ -1,46 +1,46 @@
-# 06 · Gap analysis: текущий `src/` → целевая архитектура
+# 06 · Gap analysis: current `src/` → target architecture
 
-Снимок: 2026-12-13, ветка `prototype/local-v0.1`, незакоммиченный код соседней сессии реализации (`src/core`, `src/data`, `src/render`, `src/persistence`, `src/sdk`, `src/interaction`). Это **наблюдение кода, а не результаты тестов**: здесь ничего не запускалось и код не менялся.
+Snapshot: 2026-12-13, branch `prototype/local-v0.1`, code of the neighbouring implementation session (`src/core`, `src/data`, `src/render`, `src/persistence`, `src/sdk`, `src/interaction`) as it was before that session's follow-up changes. This is **a reading of the code, not test results**: nothing was run and no code was changed to produce this document.
 
-## Что уже совпадает с проектом (сохранить)
+## What already matches the design (keep it)
 
-| Где | Что хорошо |
+| Where | What is good |
 |---|---|
-| `core/events.ts · alignEvent` | Таблица BMO/AMC/DMH совпадает с ADR-0005; DMH в неторговый день отклоняется (проект принял это правило); unknown → отказ с объяснением |
-| `core/normalize.ts · resolveAnchor` | Представимость anchor по точному совпадению close-instant — это ровно `AnchorRepresentation` из ADR-0004; объяснение вместо молчаливого пересчёта |
-| `core/normalize.ts · commonBase` | Никогда не смотрит вперёд; проверка положительной базы |
-| `core/types.ts` | `volume: null` = неизвестно; `PriceObservation` не свеча; две оси статуса transport/data |
-| `core/series.ts` | Official не понижается до provisional; дедупликация observations |
-| `persistence/store.ts` | `KeyValueStorage` как порт, `parseSnapshot` с fallback |
-| `data/source.ts` | Provider-neutral интерфейс, `AbortSignal`, типизированные `DataError` |
+| `core/events.ts · alignEvent` | The BMO/AMC/DMH table matches ADR-0005; DMH on a non-trading day is rejected (the design adopted this rule); unknown → refusal with an explanation |
+| `core/normalize.ts · resolveAnchor` | Anchor representability via exact close-instant match is exactly `AnchorRepresentation` from ADR-0004; an explanation instead of a silent recalculation |
+| `core/normalize.ts · commonBase` | Never looks forward; checks for a positive base |
+| `core/types.ts` | `volume: null` = unknown; `PriceObservation` is not a candle; two status axes transport/data |
+| `core/series.ts` | Official bars are never downgraded to provisional; observation deduplication |
+| `persistence/store.ts` | `KeyValueStorage` as a port, `parseSnapshot` with fallback |
+| `data/source.ts` | Provider-neutral interface, `AbortSignal`, typed `DataError` |
 
-## Расхождения (по приоритету)
+## Gaps (by priority)
 
-| # | Риск | Сейчас | Цель | Ссылка |
+| # | Risk | Now | Target | Reference |
 |---|---|---|---|---|
-| G1 | **Высокий** — gate приёмки | Нет `test:architecture`, `tsconfig.domain.json`, negative fixtures; корневой tsconfig: `types: ["node"]` + `DOM` для всего | Checker на TS API по `boundaries.json`; ES-only проект домена | ADR-0008, 04 §4 |
-| G2 | **Высокий** — DDD «по названию» | Плоский `core/` смешивает MD (series, calendar, timeframes), CH (timeScale, priceScale, timeTicks), RC (normalize, events) и persistence schema (`snapshot.ts`) | `domain/{shared,market-data,charting,research}` с публичными `index.ts`; `snapshot.ts` → `application/persistence` | ADR-0001, 01 |
-| G3 | **Высокий** — время | `Bar.t: number` означает либо UTC-ms, либо `Date.UTC(y,m,d)` date key — различается комментарием | `BarKey` union или branded `UtcMillis`/`TradingDate`; минимум — бренды, чтобы компилятор ловил смешение | ADR-0003 |
-| G4 | **Высокий** — портируемость | `core/time.ts` вызывает `Intl.DateTimeFormat` (tz-база платформы внутри ядра); `localDateKey(utcMs, tz)` используется в `normalize`/`timeframes` | `SessionCalendar` из готовых `openUtcMs/closeUtcMs`; `sessionOf(t)` вместо tz-конвертации; `Intl` — только в адаптере-генераторе календаря и в presentation-форматтерах | ADR-0003, R-04 |
-| G5 | Средний | `commonBase(…, maxBack = 10)` — неявный сдвиг базы до 10 баров назад | `CommonBasePolicy.maxLookbackSlots`, по умолчанию 0, фактическая дата показывается, сдвиг требует действия пользователя | ADR-0004, GV-RC-04 |
-| G6 | Средний | `SeriesStore(symbol: string, interval)` | `SeriesKey` (InstrumentRef c MIC/currency + session + adjustment + source) | 03 §2 |
-| G7 | Средний | `mergeHistory(bars, official = true)` — finality как флаг вызова; `earliestReached`, счётчики diagnostics — публичные мутабельные поля агрегата | `Bar.finality`; `CoverageMap` в read model; diagnostics через `DiagnosticsPort`/MergeResult | ADR-0006 |
-| G8 | Средний | `core/timeTicks.ts` использует `zonedParts` (Intl) | Выбор тиков — в `presentation/render-model` с `Formatter`/календарём на входе | ADR-0010 |
-| G9 | Средний | `data/source.ts` и `data/fixtureSource.ts` в одном модуле с типами портов | `application/ports` (интерфейсы) + `adapters/fixtures` (реализация) | ADR-0002 |
-| G10 | Низкий | `MarketEvent.symbol: string` | `EventRef.instrument: InstrumentRef` | 02 |
-| G11 | Низкий | `package.json`: нет скриптов `test:architecture`, раздельного typecheck | см. 04 §4 | ADR-0008 |
-| G12 | Проверить | Playground и server пока пусты — правило R-08/R-09 нужно ввести до их наполнения | `playground` → только `src/sdk/*.ts` entries; `server` → только `contracts/wire` | 04 |
+| G1 | **High** — acceptance gate | No `test:architecture`, `tsconfig.domain.json` or negative fixtures; root tsconfig: `types: ["node"]` + `DOM` for everything | TS-API checker driven by `boundaries.json`; ES-only domain project | ADR-0008, 04 §4 |
+| G2 | **High** — DDD "in name only" | Flat `core/` mixes MD (series, calendar, timeframes), CH (timeScale, priceScale, timeTicks), RC (normalize, events) and the persistence schema (`snapshot.ts`) | `domain/{shared,market-data,charting,research}` with public `index.ts`; `snapshot.ts` → `application/persistence` | ADR-0001, 01 |
+| G3 | **High** — time | `Bar.t: number` means either UTC ms or a `Date.UTC(y,m,d)` date key — distinguished only by a comment | `BarKey` union or branded `UtcMillis`/`TradingDate`; at minimum brands, so the compiler catches mixing | ADR-0003 |
+| G4 | **High** — portability | `core/time.ts` calls `Intl.DateTimeFormat` (platform tz database inside the core); `localDateKey(utcMs, tz)` is used in `normalize`/`timeframes` | `SessionCalendar` from precomputed `openUtcMs/closeUtcMs`; `sessionOf(t)` instead of tz conversion; `Intl` only in the calendar-generator adapter and presentation formatters | ADR-0003, R-04 |
+| G5 | Medium | `commonBase(…, maxBack = 10)` — an implicit base shift up to 10 bars back | `CommonBasePolicy.maxLookbackSlots`, default 0, actual date shown, a shift requires a user action | ADR-0004, GV-RC-04 |
+| G6 | Medium | `SeriesStore(symbol: string, interval)` | `SeriesKey` (InstrumentRef with MIC/currency + session + adjustment + source) | 03 §2 |
+| G7 | Medium | `mergeHistory(bars, official = true)` — finality as a call flag; `earliestReached` and diagnostics counters are public mutable fields of the aggregate | `Bar.finality`; `CoverageMap` in the read model; diagnostics via `DiagnosticsPort`/MergeResult | ADR-0006 |
+| G8 | Medium | `core/timeTicks.ts` uses `zonedParts` (Intl) | Tick selection in `presentation/render-model` with a `Formatter`/calendar as input | ADR-0010 |
+| G9 | Medium | `data/source.ts` and `data/fixtureSource.ts` live in one module together with the port types | `application/ports` (interfaces) + adapters (implementation). Since ADR-0011 `fixtureSource.ts` is deleted; Twelve Data is the only product adapter | ADR-0002, ADR-0011 |
+| G10 | Low | `MarketEvent.symbol: string` | `EventRef.instrument: InstrumentRef` | 02 |
+| G11 | Low | `package.json`: no `test:architecture` script, no separate typecheck | see 04 §4 | ADR-0008 |
+| G12 | Check | Playground and server were still empty — rules R-08/R-09 should be in place before they are filled in | `playground` → only the `src/sdk/*.ts` entries; `server` → only `contracts/wire` | 04 |
 
-## Рекомендуемый порядок миграции (без потери уже работающего)
+## Recommended migration order (without losing what already works)
 
-1. **Сначала gate, потом перенос** (ТЗ §17.1): добавить `boundaries.json`-checker и `tsconfig.domain.json`; первый прогон ожидаемо красный — это baseline нарушений.
-2. Механически перенести файлы `core/*` в контексты (`git mv`-эквивалент без коммита), добавить `index.ts`, починить импорты. Логика не меняется.
-3. Ввести branded `UtcMillis`/`TradingDate` и `SessionCalendar.fromSpec` (G3, G4) — самая рискованная правка; прогнать golden GV-EV/GV-MD с `TZ=UTC` и `TZ=Asia/Tokyo`.
+1. **Gate first, then move** (spec §17.1): add the `boundaries.json` checker and `tsconfig.domain.json`; the first run is expected to be red — that is the baseline of violations.
+2. Mechanically move `core/*` files into contexts (a `git mv` equivalent, no commit), add `index.ts`, fix imports. No logic changes.
+3. Introduce branded `UtcMillis`/`TradingDate` and `SessionCalendar.fromSpec` (G3, G4) — the riskiest change; run golden GV-EV/GV-MD with `TZ=UTC` and `TZ=Asia/Tokyo`.
 4. `CommonBasePolicy` (G5), `SeriesKey` (G6), finality/coverage (G7).
-5. Подключить golden JSON из `docs/architecture/golden/` в `tests/domain`.
-6. Только после зелёного `typecheck && test && test:architecture` — интеграция UI (ТЗ §12.1: «затем писать domain tests и интегрировать UI»).
+5. Wire the golden JSON from `docs/architecture/golden/` into `tests/domain`.
+6. Only after a green `typecheck && test && test:architecture` — UI integration (spec §12.1: "then write domain tests and integrate the UI").
 
-## Открытые вопросы к владельцу
+## Open questions for the owner
 
-- Нужен ли режим `maxLookbackSlots > 0` в UI v0.1 (кнопка «use <date>») или достаточно объяснения? Проект предполагает кнопку.
-- Currency mismatch в Fixed Anchor: v0.1 отклоняет; альтернатива — `local_return` режим с явной подписью (MET-011).
+- Is the `maxLookbackSlots > 0` mode needed in the v0.1 UI (a "use <date>" button), or is an explanation enough? The design assumes a button.
+- Currency mismatch in Fixed Anchor: v0.1 rejects it; the alternative is a `local_return` mode with an explicit label (MET-011).

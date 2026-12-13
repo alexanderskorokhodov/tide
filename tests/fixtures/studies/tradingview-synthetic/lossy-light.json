@@ -1,0 +1,20 @@
+{
+  "$comment": "SYNTHETIC lossy configuration: gradient, hollow candles, typography, crosshair width, study defaults and an undocumented key.",
+  "theme": "light",
+  "overrides": {
+    "paneProperties.backgroundType": "gradient",
+    "paneProperties.backgroundGradientStartColor": "#fafafa",
+    "paneProperties.backgroundGradientEndColor": "#e0e0e0",
+    "paneProperties.horzGridProperties.color": "#eeeeee",
+    "paneProperties.vertGridProperties.color": "#dddddd",
+    "paneProperties.crossHairProperties.width": 2,
+    "scalesProperties.fontSize": 12,
+    "scalesProperties.lineColor": "#cccccc",
+    "mainSeriesProperties.style": 9,
+    "mainSeriesProperties.priceAxisProperties.percentage": true,
+    "mainSeriesProperties.priceAxisProperties.isInverted": true,
+    "symbolWatermarkProperties.color": "rgba(0,0,0,0.1)"
+  },
+  "studies_overrides": { "volume.volume.color.0": "#ff0000", "moving average.length": 50 },
+  "disabled_features": ["header_widget"]
+}

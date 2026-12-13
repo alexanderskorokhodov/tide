@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-04",
+  "why": "DOM global in the domain"
+}

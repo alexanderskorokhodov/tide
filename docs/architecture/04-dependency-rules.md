@@ -1,43 +1,42 @@
-# 04 · Граф зависимостей и исполняемые архитектурные проверки
+# 04 · Dependency graph and executable architecture checks
 
-Статус: **PROPOSED**. Источник: контракт §15.3–15.4, ТЗ §12.1. Машиночитаемая версия правил — [`boundaries.json`](boundaries.json); `test:architecture` обязан читать именно её, чтобы документ и проверка не расходились.
+Status: **PROPOSED**. Source: contract §15.3–15.4, spec §12.1. The machine-readable version of the rules is [`boundaries.json`](boundaries.json); `test:architecture` must read exactly that file so the document and the check cannot drift apart.
 
-## 1. Целевая раскладка модулей
+## 1. Target module layout
 
 ```
 src/
   domain/
     shared/         index.ts      ← Shared Kernel
-    market-data/    index.ts      ← публичный контракт MD (Open Host)
+    market-data/    index.ts      ← MD public contract (Open Host)
     charting/       index.ts
     research/       index.ts
   application/
-    ports/          index.ts      ← интерфейсы портов
+    ports/          index.ts      ← port interfaces
     use-cases/      index.ts
-    runtime/                      ← generation, leases, reconnect policy (без I/O, через порты)
-    persistence/                  ← snapshot schema + миграции (чистые)
+    runtime/                      ← generation, leases, reconnect policy (no I/O, through ports)
+    persistence/                  ← snapshot schema + migrations (pure)
   presentation/
-    render-model/                 ← чистые проекции в PlotPrimitive (без DOM)
-    ui/                           ← DOM-компоненты toolbar/inspector/cards (browser)
+    render-model/                 ← pure projections into PlotPrimitive (no DOM)
+    ui/                           ← DOM components toolbar/inspector/cards (browser)
   adapters/
     browser/                      ← canvas, pointer/keyboard/touch, ResizeObserver, localStorage, RAF scheduler
-    fixtures/                     ← детерминированный Demo Data источник (реализует порты)
-    http-client/                  ← wire contracts → domain (browser ACL для локального сервера)
+    fixtures/                     ← in-memory test doubles only (no product data mode, ADR-0011)
+    http-client/                  ← wire contracts → domain (browser ACL for the local server)
   contracts/
-    wire/                         ← Published Language v1: JSON DTO + единицы (без логики)
+    wire/                         ← Published Language v1: JSON DTOs + units (no logic)
   sdk/
-    index.ts                      ← ЕДИНСТВЕННЫЙ browser entry: createTide + публичные типы
-    fixtures.ts                   ← публичный entry фабрики Demo Data источника
-    diagnostics.ts                ← публичный entry developer-диагностики
+    index.ts                      ← THE ONLY browser entry: createTide + public types
+    diagnostics.ts                ← public entry of developer diagnostics
 server/                           ← Node, loopback: Twelve Data ACL → contracts/wire
-playground/                       ← host-приложение, только через src/sdk/*.ts entries
+playground/                       ← host application, only via the src/sdk/*.ts entries
 tests/
   domain/  contracts/  architecture/  integration/  golden/
 ```
 
-Имена могут отличаться; **зависимости — нет**.
+Names may differ; **dependencies may not**.
 
-## 2. Граф разрешённых зависимостей
+## 2. Allowed dependency graph
 
 ```mermaid
 flowchart TD
@@ -77,28 +76,28 @@ flowchart TD
   class SK,MD,CH,RC dom
 ```
 
-Отсутствующая стрелка = запрет. В частности: **RC ↛ CH, CH ↛ RC**, domain ↛ всё вне domain, adapters ↛ use-cases, playground ↛ всё кроме `sdk/*` entries, browser-граф ↛ `server/`.
+A missing arrow = forbidden. In particular: **RC ↛ CH, CH ↛ RC**, domain ↛ anything outside domain, adapters ↛ use-cases, playground ↛ anything except the `sdk/*` entries, browser graph ↛ `server/`.
 
-## 3. Правила (R-xx) — то, что проверяет `test:architecture`
+## 3. Rules (R-xx) — what `test:architecture` checks
 
-| ID | Правило | Как проверяется |
+| ID | Rule | How it is checked |
 |---|---|---|
-| R-01 | `domain/**` импортирует только `domain/**` (по матрице ниже) | resolved module graph |
-| R-02 | Межконтекстный импорт — только через `index.ts` целевого контекста (no deep imports) | resolved path ≠ `<ctx>/index.ts` → fail |
-| R-03 | `domain/research` ↛ `domain/charting` и наоборот | матрица |
-| R-04 | `domain/**` не использует DOM/Node/браузерные globals: `window`, `document`, `globalThis`, `localStorage`, `sessionStorage`, `fetch`, `WebSocket`, `setTimeout`, `setInterval`, `requestAnimationFrame`, `performance`, `navigator`, `process`, `Date.now`, `new Date()` без аргументов, `Math.random`, `Intl.DateTimeFormat` | AST-scan идентификаторов + отдельный `tsconfig.domain.json` с `lib:["ES2022"]`, `types: []` |
-| R-05 | `domain/**` не импортирует внешние пакеты (`node_modules`) | resolved path в `node_modules` → fail |
-| R-06 | `application/**` ↛ `adapters/**`, `presentation/**`, `sdk/**`, `server/**` | матрица |
-| R-07 | `adapters/**` ↛ `application/use-cases` (только порты), ↛ `sdk`, ↛ `server` | матрица |
-| R-08 | `playground/**` импортирует только `src/sdk/index.ts`, `src/sdk/fixtures.ts`, `src/sdk/diagnostics.ts` | allow-list файлов |
-| R-09 | Транзитивное замыкание browser entries (`src/sdk/*.ts`, `playground/**`) не содержит `server/**`, `node:*`, `@types/node`-only модулей | обход графа от entries |
-| R-10 | `server/**` ↛ `src/**` кроме `src/contracts/wire/**` | матрица |
-| R-11 | Нет циклов (SCC размера > 1) на уровне файлов и на уровне модулей | Tarjan по графу |
-| R-12 | Учитываются: `import`, `import type`, `export … from`, `export * from`, `import()` dynamic, `require()`; пути резолвятся через `compilerOptions.paths`/aliases | TS Compiler API `ts.resolveModuleName` |
-| R-13 | Неразрешимый спецификатор = fail (а не пропуск) | checker |
-| R-14 | Формулы нормализации (`/ base`, `* 100`) не встречаются вне `domain/research` (эвристика-защита от дублирования правил) | AST-поиск бинарных выражений в `presentation`, `adapters`, `sdk` с пометкой; исключения — явный allow-list в `boundaries.json` |
+| R-01 | `domain/**` imports only `domain/**` (per the matrix below) | resolved module graph |
+| R-02 | A cross-context import goes only through the target context's `index.ts` (no deep imports) | resolved path ≠ `<ctx>/index.ts` → fail |
+| R-03 | `domain/research` ↛ `domain/charting` and vice versa | matrix |
+| R-04 | `domain/**` uses no DOM/Node/browser globals: `window`, `document`, `globalThis`, `localStorage`, `sessionStorage`, `fetch`, `WebSocket`, `setTimeout`, `setInterval`, `requestAnimationFrame`, `performance`, `navigator`, `process`, `Date.now`, argument-less `new Date()`, `Math.random`, `Intl.DateTimeFormat` | AST scan of identifiers + a separate `tsconfig.domain.json` with `lib:["ES2022"]`, `types: []` |
+| R-05 | `domain/**` imports no external packages (`node_modules`) | resolved path in `node_modules` → fail |
+| R-06 | `application/**` ↛ `adapters/**`, `presentation/**`, `sdk/**`, `server/**` | matrix |
+| R-07 | `adapters/**` ↛ `application/use-cases` (ports only), ↛ `sdk`, ↛ `server` | matrix |
+| R-08 | `playground/**` imports only `src/sdk/index.ts`, `src/sdk/diagnostics.ts` | file allow-list |
+| R-09 | The transitive closure of browser entries (`src/sdk/*.ts`, `playground/**`) contains no `server/**`, `node:*`, or `@types/node`-only modules | graph traversal from the entries |
+| R-10 | `server/**` ↛ `src/**` except `src/contracts/wire/**` | matrix |
+| R-11 | No cycles (SCC of size > 1) at file level and at module level | Tarjan over the graph |
+| R-12 | All forms are counted: `import`, `import type`, `export … from`, `export * from`, dynamic `import()`, `require()`; paths are resolved through `compilerOptions.paths`/aliases | TS Compiler API `ts.resolveModuleName` |
+| R-13 | An unresolvable specifier = fail (not a skip) | checker |
+| R-14 | Normalization formulas (`/ base`, `* 100`) do not appear outside `domain/research` (a heuristic guard against duplicated rules) | AST search of binary expressions in `presentation`, `adapters`, `sdk`, flagged; exceptions only via an explicit allow-list in `boundaries.json` |
 
-### Матрица (строка импортирует столбец; ✓ — разрешено, `index` — только через index.ts)
+### Matrix (row imports column; ✓ — allowed, `index` — only via index.ts)
 
 | from \ to | shared | market-data | charting | research | app/ports | app/* | render-model | ui | adapters/* | wire | sdk | server |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -118,18 +117,18 @@ flowchart TD
 | playground | | | | | | | | | | | entries | |
 | server | | | | | | | | | | ✓ | | ✓ |
 
-`own` — адаптер импортирует только собственные файлы, не соседние адаптеры.
+`own` — an adapter imports only its own files, not sibling adapters.
 
-## 4. Обязательные команды (контракт §15.4)
+## 4. Mandatory commands (contract §15.4)
 
-| Команда | Что делает | Критерий |
+| Command | What it does | Criterion |
 |---|---|---|
-| `npm run typecheck` | `tsc -p tsconfig.json --noEmit` **и** `tsc -p tsconfig.domain.json --noEmit` | exit 0 |
-| `npm run test` | Vitest: `tests/domain` (environment `node`, без jsdom), `tests/contracts`, `tests/integration` | exit 0, 0 failed |
-| `npm run test:architecture` | Checker по `boundaries.json` на реальном коде **+** прогон на `tests/architecture/fixtures/violations/*` с ожиданием fail | реальный код: 0 нарушений; каждый negative fixture: ≥1 ожидаемое нарушение с ожидаемым `ruleId` |
-| `npm run build` | `vite build` browser entry (+ отдельная сборка server) | exit 0; бандл не содержит строк `server/`, `TWELVE_DATA_API_KEY` |
+| `npm run typecheck` | `tsc -p tsconfig.json --noEmit` **and** `tsc -p tsconfig.domain.json --noEmit` | exit 0 |
+| `npm run test` | Vitest: `tests/domain` (environment `node`, no jsdom), `tests/contracts`, `tests/integration` | exit 0, 0 failed |
+| `npm run test:architecture` | Checker driven by `boundaries.json` on the real code **+** a run over `tests/architecture/fixtures/violations/*` expecting failures | real code: 0 violations; every negative fixture: ≥1 expected violation with the expected `ruleId` |
+| `npm run build` | `vite build` of the browser entry (+ a separate server build) | exit 0; the bundle contains no `server/` strings and no `TWELVE_DATA_API_KEY` |
 
-### `tsconfig.domain.json` (спецификация)
+### `tsconfig.domain.json` (specification)
 
 ```jsonc
 {
@@ -139,27 +138,27 @@ flowchart TD
 }
 ```
 
-Важно: в текущем корневом `tsconfig.json` стоит `"types": ["node"]` и `lib` с `DOM` — значит сегодня домен компилируется с Node и DOM ambient-типами. Нужен базовый конфиг без `types`/DOM и отдельные проекты: domain (ES-only), browser (DOM), node (server/tests).
+Important: the current root `tsconfig.json` has `"types": ["node"]` and a `lib` with `DOM`, which means the domain is compiled today with Node and DOM ambient types. A base config without `types`/DOM and separate projects are needed: domain (ES-only), browser (DOM), node (server/tests).
 
-### Negative fixtures (минимум — каждый должен **ронять** checker)
+### Negative fixtures (minimum — each must **break** the checker)
 
-| Fixture | Нарушение | Ожидаемое правило |
+| Fixture | Violation | Expected rule |
 |---|---|---|
-| `domain-imports-dom.ts` | `document.createElement` в `domain/charting` | R-04 |
+| `domain-imports-dom.ts` | `document.createElement` in `domain/charting` | R-04 |
 | `domain-imports-adapter.ts` | `import … from '../../adapters/browser/canvas'` | R-01 |
-| `research-imports-charting.ts` | `import type { ChartView } from '../charting'` | R-03 (type-only тоже ловится) |
-| `deep-import.ts` | `import { x } from '../market-data/series-store'` из research | R-02 |
-| `reexport-leak.ts` | `export * from '../../adapters/fixtures'` в domain | R-01 / R-12 |
-| `dynamic-import.ts` | `await import('../../server/twelve-data')` из sdk | R-09 |
-| `alias-import.ts` | `import … from '@adapters/browser'` через `paths` alias в domain | R-12 |
-| `cycle-a.ts` ↔ `cycle-b.ts` | взаимный импорт | R-11 |
+| `research-imports-charting.ts` | `import type { ChartView } from '../charting'` | R-03 (type-only is caught too) |
+| `deep-import.ts` | `import { x } from '../market-data/series-store'` from research | R-02 |
+| `reexport-leak.ts` | `export * from '../../adapters/fixtures'` in domain | R-01 / R-12 |
+| `dynamic-import.ts` | `await import('../../server/twelve-data')` from sdk | R-09 |
+| `alias-import.ts` | `import … from '@adapters/browser'` via a `paths` alias in domain | R-12 |
+| `cycle-a.ts` ↔ `cycle-b.ts` | mutual import | R-11 |
 | `playground-deep.ts` | playground → `src/domain/research` | R-08 |
-| `domain-date-now.ts` | `Date.now()` в domain | R-04 |
+| `domain-date-now.ts` | `Date.now()` in domain | R-04 |
 
-Fixtures лежат вне `src/` и не попадают в сборку; checker запускается на них с тем же `boundaries.json`, подменяя корень.
+The fixtures live outside `src/` and are not part of the build; the checker runs on them with the same `boundaries.json`, substituting the root.
 
-## 5. Портируемость (Flutter/Dart)
+## 5. Portability (Flutter/Dart)
 
-- Переносимое ядро = `domain/**` + `presentation/render-model` + `application/persistence` (миграции) + `contracts/wire`.
-- Перенос подтверждается **не** именами папок, а: (1) ES-only компиляцией домена, (2) отсутствием globals (R-04), (3) language-neutral golden JSON в `tests/golden/` с ожидаемыми значениями, посчитанными независимо от реализации, (4) явными единицами (`…Ms`, `…Pct`, `…Pp`, `TradingDate` как строка).
-- Dart-реализация вне scope v0.1; утверждать переносимость можно только как «семантика зафиксирована в golden JSON», не «работает в Flutter».
+- The portable core = `domain/**` + `presentation/render-model` + `application/persistence` (migrations) + `contracts/wire`.
+- Portability is backed **not** by folder names but by: (1) ES-only compilation of the domain, (2) no globals (R-04), (3) language-neutral golden JSON in `tests/golden/` with expected values computed independently of the implementation, (4) explicit units (`…Ms`, `…Pct`, `…Pp`, `TradingDate` as a string).
+- A Dart implementation is out of scope for v0.1; portability may be claimed only as "the semantics are pinned down in golden JSON", not as "it works in Flutter".

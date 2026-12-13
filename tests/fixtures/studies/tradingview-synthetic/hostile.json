@@ -1,0 +1,1 @@
+{ "theme": "dark", "overrides": { "__proto__.polluted": "yes", "paneProperties.background": { "nested": "object" } } }

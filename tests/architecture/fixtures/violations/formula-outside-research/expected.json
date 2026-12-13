@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-14",
+  "why": "percent-from-base formula duplicated in the SDK"
+}

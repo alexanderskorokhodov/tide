@@ -4,6 +4,7 @@
  * are read from the JSON as-is. Cases that target not-yet-implemented model concepts
  * (SeriesKey mismatch, ResearchSnapshot schema, suggestion objects) are listed as skipped.
  */
+import { ianaZone } from '../src/platform/zone';
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -34,7 +35,7 @@ const spec: CalendarSpec = {
   validFrom: calJson.from,
   validTo: calJson.to,
 };
-const cal = new SessionCalendar(spec);
+const cal = new SessionCalendar(spec, ianaZone(spec.timezone));
 const tol = 1e-9;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

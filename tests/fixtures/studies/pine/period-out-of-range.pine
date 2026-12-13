@@ -1,0 +1,3 @@
+//@version=6
+indicator("Huge", overlay=true)
+plot(ta.sma(close, 5000))

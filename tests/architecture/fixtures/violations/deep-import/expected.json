@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-02",
+  "why": "cross-context import bypassing index.ts"
+}

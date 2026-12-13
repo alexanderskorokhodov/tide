@@ -1,8 +1,8 @@
-# 03 · Tactical Domain Model, инварианты, use cases и порты
+# 03 · Tactical Domain Model, invariants, use cases and ports
 
-Статус: **PROPOSED**. Сигнатуры — проектный контракт, не существующий код. Каждому инварианту назначен **один владелец** и **golden/behaviour тест** (см. [05-golden-vectors](05-golden-vectors.md)). Формулы не дублируются в Canvas, UI, SDK callbacks или адаптерах.
+Status: **PROPOSED**. Signatures are a design contract, not existing code. Every invariant has **one owner** and a **golden/behaviour test** (see [05-golden-vectors](05-golden-vectors.md)). Formulas are not duplicated in Canvas, UI, SDK callbacks or adapters.
 
-Стиль: plain types + маленькие классы там, где нужна граница консистентности (`SeriesStore`, `ResearchSession`, `ChartView`). Никакого наследования, ORM, repository-на-сущность, CQRS или event sourcing. Ошибки — `Result<T, DomainError>`, не исключения (исключение = баг).
+Style: plain types + small classes where a consistency boundary is needed (`SeriesStore`, `ResearchSession`, `ChartView`). No inheritance, ORM, repository-per-entity, CQRS or event sourcing. Errors are `Result<T, DomainError>`, not exceptions (an exception = a bug).
 
 ---
 
@@ -17,15 +17,15 @@ type Result<T, E extends DomainError = DomainError> = { ok: true; value: T } | {
 interface DomainError { readonly code: string; readonly detail?: Readonly<Record<string, unknown>> }
 
 utcMillis(n: number): Result<UtcMillis>          // integer, finite
-tradingDate(s: string): Result<TradingDate>      // строгий YYYY-MM-DD, реальная дата
-compareTradingDate(a, b): -1 | 0 | 1             // лексикографически = хронологически
+tradingDate(s: string): Result<TradingDate>      // strict YYYY-MM-DD, a real calendar date
+compareTradingDate(a, b): -1 | 0 | 1             // lexicographic = chronological
 positiveFinite(n: number): Result<number>
 ```
 
-| ID | Инвариант | Тест |
+| ID | Invariant | Test |
 |---|---|---|
-| INV-SK-1 | `TradingDate` и `UtcMillis` несовместимы на уровне типов (присваивание — compile error) | `tests/architecture/type-brands.test-d.ts` (negative type test) |
-| INV-SK-2 | Конструкторы VO отклоняют NaN/±Inf/нецелые ms/`2026-02-30` | GV-SK-01 |
+| INV-SK-1 | `TradingDate` and `UtcMillis` are incompatible at the type level (assignment is a compile error) | `tests/architecture/type-brands.test-d.ts` (negative type test) |
+| INV-SK-2 | VO constructors reject NaN/±Inf/non-integer ms/`2026-02-30` | GV-SK-01 |
 
 ---
 
@@ -37,27 +37,27 @@ positiveFinite(n: number): Result<number>
 interface InstrumentRef { symbol: string; mic: string; currency: string; assetType: 'equity'|'etf'|'index'|'crypto'|'fx'|'other' }
 type Interval = '1min'|'5min'|'15min'|'1h'|'1day'|'1week';
 interface SeriesKey { instrument: InstrumentRef; interval: Interval; session: 'regular'|'extended'; adjustment: 'splits'|'none'|'all'; sourceId: string }
-seriesKeyId(k: SeriesKey): string               // канонический стабильный string id
+seriesKeyId(k: SeriesKey): string               // canonical stable string id
 type BarKey = { kind: 'intraday'; open: UtcMillis } | { kind: 'dated'; date: TradingDate };
 interface Bar { key: BarKey; open: number; high: number; low: number; close: number; volume: number | null; finality: 'final'|'provisional' }
 interface PriceObservation { instrument: InstrumentRef; price: number; observedAt: UtcMillis; dayVolume: number | null }
 interface HistoryBatch { seriesKey: SeriesKey; requested: KeyRange; covered: KeyRange | null; bars: readonly Bar[]; fetchedAt: UtcMillis; provenance: Provenance }
 
-class SessionCalendar {                          // immutable, построен из CalendarV1 данных
-  static fromSpec(spec: CalendarSpec): Result<SessionCalendar>   // zoneId + список сессий/праздников на диапазон
+class SessionCalendar {                          // immutable, built from CalendarV1 data
+  static fromSpec(spec: CalendarSpec): Result<SessionCalendar>   // zoneId + list of sessions/holidays for a range
   session(d: TradingDate): { open: UtcMillis; close: UtcMillis; early: boolean } | null
   isTradingDay(d): boolean
-  nextSession(d): TradingDate | null             // строго после d
-  prevSession(d): TradingDate | null             // строго до d
-  sessionOf(t: UtcMillis): TradingDate | null    // в какой сессии лежит момент
-  coverage(): { from: TradingDate; to: TradingDate }   // вне — 'outside_calendar_range'
+  nextSession(d): TradingDate | null             // strictly after d
+  prevSession(d): TradingDate | null             // strictly before d
+  sessionOf(t: UtcMillis): TradingDate | null    // which session contains the instant
+  coverage(): { from: TradingDate; to: TradingDate }   // outside → 'outside_calendar_range'
 }
-bucketOf(t: UtcMillis, interval, cal): BarKey | null   // null = вне сессии
+bucketOf(t: UtcMillis, interval, cal): BarKey | null   // null = outside a session
 ```
 
-`SessionCalendar` **не вызывает** `Intl`/tz-базу: моменты open/close каждой сессии приходят готовыми из `CalendarPort` (адаптер может использовать `Intl`, домен — нет). См. ADR-0003.
+`SessionCalendar` **does not call** `Intl`/a tz database: the open/close instants of each session arrive precomputed from `CalendarPort` (the adapter may use `Intl`, the domain may not). See ADR-0003.
 
-### Aggregate `SeriesStore` (по одному на `SeriesKey`)
+### Aggregate `SeriesStore` (one per `SeriesKey`)
 
 ```ts
 class SeriesStore {
@@ -65,66 +65,66 @@ class SeriesStore {
   applyHistory(batch: HistoryBatch): Result<MergeResult>
   applyObservation(obs: PriceObservation, arrivalSeq: number): ObservationOutcome
   markStreamGap(from: UtcMillis, to: UtcMillis): GapRecord
-  read(): SeriesReadModel                        // immutable, кешируется по revision
+  read(): SeriesReadModel                        // immutable, cached per revision
 }
 type ObservationOutcome =
   | { kind: 'formingUpdated' | 'formingOpened'; revision: number }
   | { kind: 'duplicateIgnored' }
-  | { kind: 'staleNeedsReconcile'; range: KeyRange }      // старше forming bar
+  | { kind: 'staleNeedsReconcile'; range: KeyRange }      // older than the late window
   | { kind: 'outsideSession' }
   | { kind: 'rejected'; error: DomainError };
 interface MergeResult { inserted: number; replaced: number; unchanged: number; provisionalFinalized: number; coverageChanged: boolean; revision: number }
 ```
 
-| ID | Инвариант | Тест |
+| ID | Invariant | Test |
 |---|---|---|
-| INV-MD-1 | Внутри `SeriesStore` бары строго упорядочены и уникальны по `BarKey` | GV-MD-01 (повторный snapshot) |
-| INV-MD-2 | Повторное применение того же `HistoryBatch` идемпотентно: `inserted=0`, `replaced=0`, число баров не растёт | GV-MD-01 |
-| INV-MD-3 | Final-бар из истории заменяет provisional с тем же ключом; provisional никогда не заменяет final | GV-MD-02 |
-| INV-MD-4 | Observation меняет только provisional-бар своего бакета: `high=max`, `low=min`, `open` = цена с наименьшим `observedAt` (tie → наименьший `arrivalSeq`), `close` = цена с наибольшим `observedAt` (tie → наибольший `arrivalSeq`) — локальное правило, **не** порядок биржи | GV-MD-03 |
-| INV-MD-5 | Observation, чей бакет final или старше `policy.lateWindowBuckets` от forming bar, не изменяет бары → `staleNeedsReconcile(range)` | GV-MD-02, GV-MD-04 |
-| INV-MD-6 | Идентичный observation (`observedAt`, `price`) повторно → `duplicateIgnored`; одинаковый timestamp с другой ценой **не** считается дубликатом | GV-MD-03 |
-| INV-MD-7 | `volume` provisional-бара = `null`; `dayVolume` никогда не суммируется в bar volume | GV-MD-03 |
-| INV-MD-8 | Пропуск по календарю → `GapRecord`, без фиктивных свечей и нулевых объёмов; закрытая биржа (не торговый день) — **не** gap | GV-MD-05 |
-| INV-MD-9 | Бар с нарушением OHLC-согласованности или нефинитной/неположительной ценой отклоняется (`invalid_bar`) и не попадает в store | GV-MD-06 |
-| INV-MD-10 | Батч с чужим `SeriesKey` отклоняется (`series_key_mismatch`) | GV-MD-06 |
-| INV-MD-11 | `revision` монотонно растёт при любом изменении; read model — новый объект на ревизию | unit |
-| INV-MD-12 | Прибавление истории слева (prepend) не меняет значения существующих баров | GV-RC-03 |
+| INV-MD-1 | Bars in a `SeriesStore` are strictly ordered and unique by `BarKey` | GV-MD-01 (repeated snapshot) |
+| INV-MD-2 | Re-applying the same `HistoryBatch` is idempotent: `inserted=0`, `replaced=0`, the bar count does not grow | GV-MD-01 |
+| INV-MD-3 | A final bar from history replaces a provisional one with the same key; a provisional bar never replaces a final one | GV-MD-02 |
+| INV-MD-4 | An observation changes only the provisional bar of its bucket: `high=max`, `low=min`, `open` = price with the smallest `observedAt` (tie → smallest `arrivalSeq`), `close` = price with the largest `observedAt` (tie → largest `arrivalSeq`) — a local rule, **not** exchange order | GV-MD-03 |
+| INV-MD-5 | An observation whose bucket is final or older than `policy.lateWindowBuckets` from the forming bar does not change bars → `staleNeedsReconcile(range)` | GV-MD-02, GV-MD-04 |
+| INV-MD-6 | An identical observation (`observedAt`, `price`) repeated → `duplicateIgnored`; the same timestamp with a different price is **not** a duplicate | GV-MD-03 |
+| INV-MD-7 | `volume` of a provisional bar is `null`; `dayVolume` is never summed into bar volume | GV-MD-03 |
+| INV-MD-8 | A calendar gap → `GapRecord`, no fake candles and no zero volumes; a closed exchange (non-trading day) is **not** a gap | GV-MD-05 |
+| INV-MD-9 | A bar with inconsistent OHLC or a non-finite/non-positive price is rejected (`invalid_bar`) and never enters the store | GV-MD-06 |
+| INV-MD-10 | A batch with a foreign `SeriesKey` is rejected (`series_key_mismatch`) | GV-MD-06 |
+| INV-MD-11 | `revision` grows monotonically on every change; the read model is a new object per revision | unit |
+| INV-MD-12 | Prepending history does not change the values of existing bars | GV-RC-03 |
 
 ---
 
 ## 3. Charting (`src/domain/charting`)
 
 ```ts
-// Персистируемая форма (snapshot): доменные ключи, без индексов и пикселей
+// Persisted form (snapshot): domain keys, no indices and no pixels
 type Viewport = { mode: 'range'; from: XValue; to: XValue } | { mode: 'followLive'; spanSlots: number; rightOffsetSlots: number };
 type XValue = { domain: 'time'; key: BarKey } | { domain: 'sessionOffset'; k: number };
-// Рабочая форма внутри ChartView: левый край привязан к доменному ключу + дробная часть слота.
-// p (позиция в слотах) = index(leftKey) + leftFraction + px / barSpacing;  barSpacing = width / spanSlots
+// Working form inside ChartView: the left edge is anchored to a domain key + a fractional slot part.
+// p (position in slots) = index(leftKey) + leftFraction + px / barSpacing;  barSpacing = width / spanSlots
 interface ViewWindow { leftKey: XValue; leftFraction: number /* [0,1) */; spanSlots: number /* float */ }
 class ChartView {
   constructor(init: { viewport: Viewport; chartType: 'candles'|'line'; priceScaleMode: 'auto'|'manual'; size: { width: number; height: number } })
-  zoomAt(anchorX: XValue, factor: number, slots: SlotIndex): ChartView      // доменная точка под курсором фиксирована
+  zoomAt(anchorX: XValue, factor: number, slots: SlotIndex): ChartView      // the domain point under the cursor stays fixed
   panBy(slotsDelta: number, slots: SlotIndex): ChartView
-  resize(size): ChartView                                                     // viewport не меняется
+  resize(size): ChartView                                                     // viewport does not change
   reset(home: Viewport): ChartView
   setChartType / setPriceScaleMode / followLive / stopFollow
 }
-interface SlotIndex { /* упорядоченные X-слоты текущего ряда; строится из SeriesReadModel либо из SessionOffset */ }
+interface SlotIndex { /* ordered X slots of the current series; built from SeriesReadModel or from SessionOffset */ }
 timeScale(view: ChartView, slots: SlotIndex): { toPx(x: XValue): number; fromPx(px: number): XValue }
 autoscale(visibleValues: Iterable<{ low: number; high: number }>, padding: number): { min: number; max: number }
 hitTest(px, py, scales, primitivesIndex): CrosshairSelection
 ```
 
-| ID | Инвариант | Тест |
+| ID | Invariant | Test |
 |---|---|---|
-| INV-CH-1 | `Viewport` выражен в доменных координатах; ни индексы массива, ни пиксели не сохраняются | type + snapshot schema test |
-| INV-CH-2 | `zoomAt` сохраняет доменную точку под курсором (|Δpx| ≤ 0.5) | GV-CH-01 |
-| INV-CH-3 | `resize` сохраняет `from/to` viewport; меняется только плотность | GV-CH-02 |
-| INV-CH-4 | Prepend истории не меняет `from/to` viewport (индексы в SlotIndex меняются, домены — нет) | GV-CH-03 |
-| INV-CH-5 | Span ограничен: `minSlots ≤ span ≤ maxSlots`; zoom за пределы — clamp, не ошибка | unit |
-| INV-CH-6 | Autoscale учитывает только видимые значения; пустой видимый срез → предыдущий масштаб | unit |
-| INV-CH-7 | `ChartView` не импортирует и не изменяет RC (статически: правило R-04) | test:architecture |
+| INV-CH-1 | `Viewport` is expressed in domain coordinates; neither array indices nor pixels are persisted | type + snapshot schema test |
+| INV-CH-2 | `zoomAt` keeps the domain point under the cursor (|Δpx| ≤ 0.5) | GV-CH-01 |
+| INV-CH-3 | `resize` keeps viewport `from/to`; only density changes | GV-CH-02 |
+| INV-CH-4 | Prepending history does not change viewport `from/to` (SlotIndex indices change, domain values do not) | GV-CH-03 |
+| INV-CH-5 | Span is bounded: `minSlots ≤ span ≤ maxSlots`; zooming beyond is clamped, not an error | unit |
+| INV-CH-6 | Autoscale uses visible values only; an empty visible slice → keep the previous scale | unit |
+| INV-CH-7 | `ChartView` neither imports nor changes RC (statically: rule R-03) | test:architecture |
 
 ---
 
@@ -135,8 +135,8 @@ hitTest(px, py, scales, primitivesIndex): CrosshairSelection
 ```ts
 class ResearchSession {
   static create(init: { instrument: InstrumentRef; interval: Interval }): ResearchSession
-  static restore(state: ResearchState): Result<ResearchSession>     // те же проверки, что и команды
-  changeInstrument(i: InstrumentRef): Change                       // очищает event-выбор; anchor intent сохраняется
+  static restore(state: ResearchState): Result<ResearchSession>     // same checks as commands
+  changeInstrument(i: InstrumentRef): Change                       // clears event selection; anchor intent is kept
   changeInterval(i: Interval, cal: SessionCalendar): Change & { anchor: AnchorRepresentation }
   pinAnchor(intent: AnchorIntent): Result<Change>
   clearAnchor(): Change
@@ -145,89 +145,89 @@ class ResearchSession {
   selectEvent(e: EventRef | null): Result<Change>
   setComparedEvents(selected: EventRef, previous: EventRef[]): Result<Change>
   setEventWindow(w: EventWindow): Result<Change>
-  state(): ResearchState                                            // сериализуемое, без баров
+  state(): ResearchState                                            // serializable, no bars
 }
 type Change = { session: ResearchSession; events: ResearchDomainEvent[] }
 ```
 
-### Domain services (чистые функции)
+### Domain services (pure functions)
 
 ```ts
 pctChange(value: number, base: number): Result<Percent>                              // 100*(value/base-1); base>0, finite
 returnDifference(a: Percent|null, b: Percent|null): PercentagePoints | null
 resolveCommonBase(intent: AnchorIntent, series: SeriesReadModel[], cal, policy): Result<ResolvedBase, NoCommonBase>
-normalizeSeries(series: SeriesReadModel, base: ResolvedBase): ReturnSeries           // null для пропусков
+normalizeSeries(series: SeriesReadModel, base: ResolvedBase): ReturnSeries           // null for gaps
 anchorRepresentation(intent: AnchorIntent, newInterval: Interval, cal): AnchorRepresentation
 checkComparable(a: SeriesKey, b: SeriesKey): Result<void>                             // session, adjustment, currency
 alignEvent(e: EventRef, cal: SessionCalendar): Result<EventAlignment, Unalignable>
 eventTrajectory(al: EventAlignment, daily: SeriesReadModel, w: EventWindow, cal): Result<EventTrajectory, Unalignable>
 reactionSummary(traj: EventTrajectory): { change0: Percent|null; changeTo: Percent|null; window: EventWindow }
-previousEvents(all: EventRef[], selected: EventRef): EventRef[]                       // тот же инструмент и тип, строго раньше
+previousEvents(all: EventRef[], selected: EventRef): EventRef[]                       // same instrument and type, strictly earlier
 ```
 
-### Правила Fixed Anchor (детали — ADR-0004)
+### Fixed Anchor rules (details — ADR-0004)
 
-1. `AnchorIntent` = **close** выбранного завершённого бара: для `1day` — close торговой даты `D`; для intraday — close бара, открытого в `t`.
-2. `resolveCommonBase`: кандидат = последний ключ `≤ intent` (в календарных слотах), на котором **все** ряды имеют валидный final или provisional-бар; поиск назад не далее `policy.maxLookbackSlots` (по умолчанию 0). Вперёд — никогда.
-3. Если кандидата нет → `NoCommonBase{ reason: 'missing_in', series, suggestion?: nearestEarlierCommonKey }` — UI показывает объяснение и предложение; ничего не применяется молча.
-4. `pctChange` для базы `≤ 0` или нефинитной → `invalid_base`.
-5. Значение ряда в слоте без бара → `null` (разрыв линии), без интерполяции и forward-fill.
-6. Pan, zoom, resize, prepend истории **не вызывают** `resolveCommonBase` (вызывается только при изменении anchor/набора/interval/ревизии баров в слоте базы).
-7. Если ревизия бара базы изменилась (сверка истории) — `ResolvedBase` пересчитывается, UI получает `comparisonChanged{reason:'base_revised'}`.
+1. `AnchorIntent` = the **close** of a selected completed bar: for `1day` — close of trading date `D`; for intraday — close of the bar opened at `t`.
+2. `resolveCommonBase`: candidate = the latest calendar slot `≤ intent` where **every** series has a valid final or provisional bar; the backward search is limited to `policy.maxLookbackSlots` (default 0). Never forward.
+3. No candidate → `NoCommonBase{ reason: 'missing_in', series, suggestion?: nearestEarlierCommonKey }` — the UI shows an explanation and a suggestion; nothing is applied silently.
+4. `pctChange` with a base `≤ 0` or non-finite → `invalid_base`.
+5. A series value at a slot without a bar → `null` (line break), no interpolation and no forward fill.
+6. Pan, zoom, resize, prepending history **do not call** `resolveCommonBase` (it is called only when the anchor/set/interval changes or the revision of the base-slot bar changes).
+7. If the revision of the base bar changes (history reconciliation), `ResolvedBase` is recomputed and the UI receives `comparisonChanged{reason:'base_revised'}`.
 
-### Правила Event Compare (детали — ADR-0005)
+### Event Compare rules (details — ADR-0005)
 
-| `timing` | Сессия −1 (база) | Сессия 0 (реагирующая) | Флаги |
+| `timing` | Session −1 (base) | Session 0 (reacting) | Flags |
 |---|---|---|---|
-| `bmo` | `prevSession(date)` | `date`, если торговый день, иначе `nextSession(date)` | — |
-| `amc` | `date`, если торговый день, иначе `prevSession(date)` | `nextSession(date)` | — |
-| `dmh` | `prevSession(date)` | `date` (только торговый день) | `mixedSession: true` (сессия 0 содержит до-событийную часть); `dmh` в неторговый день → `Unalignable(timing_inconsistent)` |
-| `unknown` | — | — | `Unalignable(timing_unknown)`; маркер показывается, в сравнение не входит |
+| `bmo` | `prevSession(date)` | `date` if it is a trading day, otherwise `nextSession(date)` | — |
+| `amc` | `date` if it is a trading day, otherwise `prevSession(date)` | `nextSession(date)` | — |
+| `dmh` | `prevSession(date)` | `date` (trading day only) | `mixedSession: true` (session 0 contains a pre-event part); `dmh` on a non-trading day → `Unalignable(timing_inconsistent)` |
+| `unknown` | — | — | `Unalignable(timing_unknown)`; the marker is shown, but the event is not compared |
 
-- Сессии `+k` берутся из календаря (`nextSession` k раз), **не** из пришедших баров. Нет бара в сессии `+k` → точка `null` и `GapRecord` виден.
-- Нет бара в сессии −1 → `Unalignable(base_missing)`, без отката на более ранний close.
-- База каждого события — собственная (close сессии −1 этого события).
-- Event Compare v0.1 работает только на `1day` `SeriesKey` (независимо от interval основного графика).
-- Каждая точка траектории хранит реальную `TradingDate`, чтобы inspector показывал фактические даты.
+- Sessions `+k` come from the calendar (`nextSession` k times), **not** from received bars. No bar in session `+k` → point `null` and a visible `GapRecord`.
+- No bar in session −1 → `Unalignable(base_missing)`, no fallback to an earlier close.
+- Each event has its own base (the close of that event's session −1).
+- Event Compare v0.1 works only on a `1day` `SeriesKey` (regardless of the main chart's interval).
+- Each trajectory point keeps its actual `TradingDate` so the inspector can show real dates.
 
-| ID | Инвариант | Тест |
+| ID | Invariant | Test |
 |---|---|---|
-| INV-RC-1 | `R_t = 100·(P_t/P_base − 1)`; база `≤0`/NaN → `invalid_base` | GV-RC-01, GV-RC-02 |
-| INV-RC-2 | Нормализованные значения идентичны (tol 1e-9) до/после pan, zoom, resize, prepend | GV-RC-03 |
-| INV-RC-3 | Common base никогда не берётся из будущего относительно intent | GV-RC-04 |
-| INV-RC-4 | Нет общей базы в пределах политики → `NoCommonBase` с подсказкой, ничего не применено | GV-RC-04 |
-| INV-RC-5 | Смена interval: `exact` сохраняет значения на совпадающих моментах; `coarsened`/`unavailable` → статус `needs_confirmation`, сравнение не пересчитано молча | GV-RC-05 |
-| INV-RC-6 | Comparison set: без дубликатов, без primary, ≤ 2, одинаковые session/adjustment/currency | GV-RC-06 |
-| INV-RC-7 | Compared events: тот же инструмент, тот же тип, строго раньше выбранного, без дубликатов, ≤ 3 | GV-RC-07 |
-| INV-RC-8 | `changeInstrument` атомарно очищает selected/compared events (они принадлежат старому инструменту) | GV-RC-07 |
-| INV-RC-9 | BMO/AMC/DMH/выходные/праздники выравниваются по таблице выше | GV-EV-01…06 |
-| INV-RC-10 | `unknown` timing и отсутствие календаря → `Unalignable`, без выдуманного времени | GV-EV-07, GV-EV-08 |
-| INV-RC-11 | Пропущенный бар в окне → `null`, дальнейшие точки считаются от той же базы | GV-EV-09 |
-| INV-RC-12 | `EventWindow`: целые, `from ≤ −1`, `to ≥ 0`, `to − from ≤ 60` | unit |
-| INV-RC-13 | `ResearchSession.restore` применяет те же инварианты, что и команды (невалидное → ошибка, не частичное состояние) | GV-PS-02 |
+| INV-RC-1 | `R_t = 100·(P_t/P_base − 1)`; base `≤0`/NaN → `invalid_base` | GV-RC-01, GV-RC-02 |
+| INV-RC-2 | Normalized values are identical (tol 1e-9) before/after pan, zoom, resize, prepend | GV-RC-03 |
+| INV-RC-3 | The common base is never taken from the future relative to the intent | GV-RC-04 |
+| INV-RC-4 | No common base within policy → `NoCommonBase` with a suggestion, nothing applied | GV-RC-04 |
+| INV-RC-5 | Interval change: `exact` keeps values at coinciding instants; `coarsened`/`unavailable` → status `needs_confirmation`, comparison is not silently recomputed | GV-RC-05 |
+| INV-RC-6 | Comparison set: no duplicates, no primary, ≤ 2, same session/adjustment/currency | GV-RC-06 |
+| INV-RC-7 | Compared events: same instrument, same type, strictly earlier than the selected one, no duplicates, ≤ 3 | GV-RC-07 |
+| INV-RC-8 | `changeInstrument` atomically clears selected/compared events (they belong to the old instrument) | GV-RC-07 |
+| INV-RC-9 | BMO/AMC/DMH/weekends/holidays are aligned according to the table above | GV-EV-01…06 |
+| INV-RC-10 | `unknown` timing and a missing calendar → `Unalignable`, no invented time | GV-EV-07, GV-EV-08 |
+| INV-RC-11 | A missing bar in the window → `null`; later points are still computed from the same base | GV-EV-09 |
+| INV-RC-12 | `EventWindow`: integers, `from ≤ −1`, `to ≥ 0`, `to − from ≤ 60` | unit |
+| INV-RC-13 | `ResearchSession.restore` applies the same invariants as commands (invalid → error, never a partial state) | GV-PS-02 |
 
 ---
 
 ## 5. Application (`src/application`)
 
-Use cases — функции/маленькие классы, координирующие агрегаты и порты. Здесь живут generation-guard, отмена, порядок шагов и трансляция доменных событий в SDK-события.
+Use cases are functions/small classes coordinating aggregates and ports. The generation guard, cancellation, step ordering and translation of domain events into SDK events live here.
 
-| Use case | Вход | Агрегаты | Порты |
+| Use case | Input | Aggregates | Ports |
 |---|---|---|---|
-| `SetSeries` | `InstrumentRef, Interval` | RS.changeInstrument, новый SeriesStore | History, Stream, Calendar |
+| `SetSeries` | `InstrumentRef, Interval` | RS.changeInstrument, new SeriesStore | History, Stream, Calendar |
 | `ApplyHistory` | `HistoryBatch` (+generation) | SeriesStore.applyHistory | — |
 | `ApplyObservation` | `PriceObservation` | SeriesStore.applyObservation | Scheduler (reconcile debounce) |
-| `LoadVisibleRange` | viewport change | читает ChartView, CoverageMap | History |
+| `LoadVisibleRange` | viewport change | reads ChartView, CoverageMap | History |
 | `ChangeTimeframe` | `Interval` | RS.changeInterval, ChartView | History |
 | `PinAnchor` / `ClearAnchor` | `AnchorIntent` | RS.pinAnchor + `resolveCommonBase` | — |
-| `CompareInstruments` | `InstrumentRef[]` | RS.setComparisonInstruments | History (для новых рядов) |
+| `CompareInstruments` | `InstrumentRef[]` | RS.setComparisonInstruments | History (for new series) |
 | `SelectEvent` / `CompareEvents` | ids | RS.selectEvent / setComparedEvents + alignment | Events, History(1day), Calendar |
 | `ReconcileHistory` | `KeyRange` | SeriesStore | History |
 | `SaveResearch` (debounced on commit) | — | RS.state + ChartView viewport | Storage, Clock, Scheduler |
 | `RestoreResearch` | snapshot / host intent | RS.restore, ChartView | Storage |
-| `Destroy` | — | — | все: cancel/abort/unsubscribe |
+| `Destroy` | — | — | all: cancel/abort/unsubscribe |
 
-### Ports (объявлены в `src/application/ports`, реализуются адаптерами)
+### Ports (declared in `src/application/ports`, implemented by adapters)
 
 ```ts
 interface HistoryPort   { load(key: SeriesKey, range: KeyRange, signal: AbortSignalLike): Promise<HistoryBatch> }
@@ -236,19 +236,19 @@ interface EventsPort    { list(i: InstrumentRef, type: 'earnings', range: DateRa
 interface CalendarPort  { calendar(mic: string, range: DateRange, signal): Promise<CalendarSpec> }
 interface ClockPort     { now(): UtcMillis }
 interface SchedulerPort { setTimeout(fn, ms): Cancel; requestFrame(fn): Cancel }
-interface StoragePort   { get(key): string | null; set(key, value): Result<void>; remove(key): void }   // ошибки quota/denied → Result
+interface StoragePort   { get(key): string | null; set(key, value): Result<void>; remove(key): void }   // quota/denied errors → Result
 interface DiagnosticsPort { record(e: DiagnosticEvent): void }
-interface TextMetricsPort { measure(text: string, font: FontToken): { width: number; ascent: number; descent: number } }   // для render-model, ADR-0010
-interface Lease { release(): void }   // идемпотентно
+interface TextMetricsPort { measure(text: string, font: FontToken): { width: number; ascent: number; descent: number } }   // for render-model, ADR-0010
+interface Lease { release(): void }   // idempotent
 type AbortSignalLike = { readonly aborted: boolean; addEventListener(type: 'abort', fn: () => void): void }
 ```
 
-Порты типизированы доменными VO; DTO провайдера в портах не встречаются. `AbortSignalLike` — минимальный структурный тип, чтобы application не требовал DOM lib.
+Ports are typed with domain VOs; provider DTOs never appear in ports. `AbortSignalLike` is a minimal structural type so the application layer does not require the DOM lib.
 
 ---
 
-## 6. Presentation и persistence (supporting)
+## 6. Presentation and persistence (supporting)
 
-- `src/presentation/render-model`: чистые функции `(ChartView, scales, SeriesReadModel | ReturnSeries[], theme tokens) → PlotPrimitive[]`. Без DOM, переносимо. Canvas-адаптер только рисует примитивы.
-- Различимость рядов не только цветом: `PlotPrimitive.stroke ∈ {solid, dashed, dotted}` + маркер-фигура + подпись в легенде (UXE-023).
-- `src/persistence` (application-уровень): `ResearchSnapshotV1` + `migrate(unknown) → Result<ResearchSnapshotLatest>` (чистые функции) + `SnapshotRepository` поверх `StoragePort`. Схема snapshot — **не** доменная модель: restore идёт через `ResearchSession.restore`.
+- `src/presentation/render-model`: pure functions `(ChartView, scales, SeriesReadModel | ReturnSeries[], theme tokens) → PlotPrimitive[]`. No DOM; portable. The Canvas adapter only draws primitives.
+- Series are distinguishable not only by color: `PlotPrimitive.stroke ∈ {solid, dashed, dotted}` + marker shape + legend label (UXE-023).
+- `src/persistence` (application level): `ResearchSnapshotV1` + `migrate(unknown) → Result<ResearchSnapshotLatest>` (pure functions) + `SnapshotRepository` on top of `StoragePort`. The snapshot schema is **not** the domain model: restore goes through `ResearchSession.restore`.

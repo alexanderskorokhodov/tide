@@ -1,0 +1,3 @@
+//@version=6
+indicator("Double smoothing", overlay=true)
+plot(ta.ema(ta.sma(close, 10), 5))

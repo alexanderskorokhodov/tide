@@ -1,0 +1,263 @@
+{
+  "$comment": "Language-neutral expectations for fixtures/pine/*.pine. status complete|rejected; plots = expected IndicatorSpec params/source; errors = codes that must appear.",
+  "cases": [
+    {
+      "file": "ema-basic.pine",
+      "status": "complete",
+      "overlay": true,
+      "title": "My EMA",
+      "plots": [
+        {
+          "params": {
+            "kind": "EMA",
+            "period": 20,
+            "seed": "first"
+          },
+          "source": "close",
+          "color": null,
+          "lineWidth": 1
+        }
+      ],
+      "fidelities": [
+        "exact",
+        "equivalent"
+      ]
+    },
+    {
+      "file": "two-mas-inputs.pine",
+      "status": "complete",
+      "overlay": true,
+      "title": "Fast/slow MA",
+      "plots": [
+        {
+          "params": {
+            "kind": "EMA",
+            "period": 9,
+            "seed": "first"
+          },
+          "source": "hlc3",
+          "color": "#ff9800cc",
+          "lineWidth": 2,
+          "title": "Fast EMA"
+        },
+        {
+          "params": {
+            "kind": "SMA",
+            "period": 50
+          },
+          "source": "close",
+          "color": "#2962ff",
+          "lineWidth": 1,
+          "title": "Slow SMA"
+        }
+      ]
+    },
+    {
+      "file": "multiline-call.pine",
+      "status": "complete",
+      "plots": [
+        {
+          "params": {
+            "kind": "SMA",
+            "period": 200
+          },
+          "source": "close",
+          "color": "#0a141e80",
+          "lineWidth": 1
+        }
+      ]
+    },
+    {
+      "file": "unused-value.pine",
+      "status": "complete",
+      "warnings": [
+        "UNUSED_VALUE"
+      ],
+      "plots": [
+        {
+          "params": {
+            "kind": "EMA",
+            "period": 30,
+            "seed": "first"
+          },
+          "source": "close",
+          "color": null,
+          "lineWidth": 1
+        }
+      ]
+    },
+    {
+      "file": "rsi-basic.pine",
+      "status": "complete",
+      "overlay": false,
+      "title": "RSI",
+      "plots": [
+        {
+          "params": {
+            "kind": "RSI",
+            "period": 14,
+            "flat": "unavailable"
+          },
+          "source": "close",
+          "color": "#9c27b0",
+          "lineWidth": 1,
+          "title": "RSI"
+        }
+      ],
+      "fidelities": [
+        "exact",
+        "equivalent"
+      ]
+    },
+    {
+      "file": "wma-not-in-subset.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_FUNCTION"
+      ]
+    },
+    {
+      "file": "macd-tuple.pine",
+      "status": "rejected",
+      "errors": [
+        "TUPLE_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "rsi-of-ema.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_COMPOSITION"
+      ]
+    },
+    {
+      "file": "arithmetic.pine",
+      "status": "rejected",
+      "errors": [
+        "OPERATOR_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "security.pine",
+      "status": "rejected",
+      "errors": [
+        "EXTERNAL_DATA_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "strategy.pine",
+      "status": "rejected",
+      "errors": [
+        "STRATEGY_NOT_SUPPORTED",
+        "CONTROL_FLOW_NOT_SUPPORTED",
+        "BLOCK_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "no-version.pine",
+      "status": "rejected",
+      "errors": [
+        "MISSING_VERSION"
+      ]
+    },
+    {
+      "file": "v4-legacy.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_VERSION"
+      ]
+    },
+    {
+      "file": "history-ref.pine",
+      "status": "rejected",
+      "errors": [
+        "HISTORY_REFERENCE_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "var-state.pine",
+      "status": "rejected",
+      "errors": [
+        "PERSISTENT_STATE_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "timeframe-arg.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_ARGUMENT"
+      ]
+    },
+    {
+      "file": "nested.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_COMPOSITION"
+      ]
+    },
+    {
+      "file": "volume-source.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_SOURCE"
+      ]
+    },
+    {
+      "file": "import-lib.pine",
+      "status": "rejected",
+      "errors": [
+        "LIBRARY_IMPORT_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "user-function.pine",
+      "status": "rejected",
+      "errors": [
+        "USER_FUNCTION_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "offset-arg.pine",
+      "status": "rejected",
+      "errors": [
+        "UNSUPPORTED_ARGUMENT"
+      ]
+    },
+    {
+      "file": "reassign.pine",
+      "status": "rejected",
+      "errors": [
+        "REASSIGNMENT_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "period-out-of-range.pine",
+      "status": "rejected",
+      "errors": [
+        "PARAM_OUT_OF_RANGE"
+      ]
+    },
+    {
+      "file": "float-length.pine",
+      "status": "rejected",
+      "errors": [
+        "TYPE_ERROR"
+      ]
+    },
+    {
+      "file": "alert.pine",
+      "status": "rejected",
+      "errors": [
+        "OPERATOR_NOT_SUPPORTED",
+        "ALERTS_NOT_SUPPORTED"
+      ]
+    },
+    {
+      "file": "plot-raw-close.pine",
+      "status": "rejected",
+      "errors": [
+        "NOT_AN_INDICATOR"
+      ]
+    }
+  ]
+}

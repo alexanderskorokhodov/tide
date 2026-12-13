@@ -1,0 +1,4 @@
+//@version=6
+indicator("State", overlay=true)
+var float acc = 0.0
+plot(ta.sma(close, 5))

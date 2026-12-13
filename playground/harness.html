@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,16 +12,32 @@
     </style>
   </head>
   <body>
-    <p><a href="./index.html">← Playground</a> · Минимальная интеграция без dataSource: <code>setHistory</code> + <code>pushLiveUpdate</code>. Хост сам берёт историю и цены BTC/USD у Twelve Data (через локальный адаптер) и передаёт их графику.</p>
-    <p id="status">Загрузка…</p>
+    <p><a href="./index.html">← Playground</a> · Minimal integration without a dataSource: <code>setHistory</code> + <code>pushLiveUpdate</code>. The host fetches BTC/USD history and prices from Twelve Data itself (through the local adapter) and hands them to the chart.</p>
+    <p id="status">Loading…</p>
     <div id="chart"></div>
     <div>
-      <button id="dup">Повторить последний тик</button>
-      <button id="ooo">Задержать следующий тик (out-of-order)</button>
-      <button id="anchor">setAnchor(30 баров назад)</button>
+      <button id="dup">Repeat the last tick</button>
+      <button id="ooo">Delay the next tick (out-of-order)</button>
+      <button id="anchor">setAnchor(30 bars back)</button>
       <button id="snap">getSnapshot</button>
       <button id="destroy">destroy()</button>
     </div>
+    <details open>
+      <summary>Signal Engine (ADR-0013): rules over the real stream</summary>
+      <p>
+        <code>setRules</code> replaces the whole rule set and returns <code>{ accepted, rejected }</code>; fired rules arrive in
+        <code>onSignal</code> and are drawn on the chart. From code: <code>window.tideHarness.setRules([...])</code>,
+        <code>window.tideHarness.getSignals()</code>, <code>window.tideHarness.signals</code>. Signals are computed only from prices received from
+        the Twelve Data stream; there are no synthetic observations here.
+      </p>
+      <textarea id="rules" rows="8" spellcheck="false" style="width: 100%; max-width: 900px; font: 11px ui-monospace, monospace"></textarea>
+      <div>
+        <button id="setRules">setRules</button>
+        <button id="getSignals">getSignals</button>
+        <button id="clearRules">setRules([])</button>
+      </div>
+      <pre id="signals">No signals yet.</pre>
+    </details>
     <pre id="out"></pre>
     <script type="module" src="./harness.ts"></script>
   </body>

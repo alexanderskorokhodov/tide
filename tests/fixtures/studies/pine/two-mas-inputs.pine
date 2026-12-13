@@ -1,0 +1,10 @@
+//@version=5
+// Two moving averages with inputs and colors (user-authored test script).
+indicator(title = "Fast/slow MA", shorttitle = "MAs", overlay = true)
+fastLen = input.int(9, "Fast length", minval = 1)
+int slowLen = input.int(50, title = "Slow length", minval = 2, maxval = 500)
+src = input.source(hlc3, "Source")
+fast = ta.ema(src, fastLen)
+slow = ta.sma(close, slowLen)
+plot(fast, "Fast EMA", color = color.new(color.orange, 20), linewidth = 2)
+plot(slow, title = "Slow SMA", color = #2962FF, style = plot.style_line)

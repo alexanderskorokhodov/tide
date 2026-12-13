@@ -1,0 +1,24 @@
+{
+  "$comment": "SYNTHETIC test configuration authored for Tide; shaped after the documented Advanced Charts widget options. Not exported from any TradingView product or account.",
+  "theme": "Dark",
+  "overrides": {
+    "paneProperties.backgroundType": "solid",
+    "paneProperties.background": "#0b0f17",
+    "paneProperties.horzGridProperties.color": "#1c2230",
+    "paneProperties.vertGridProperties.color": "#1C2230",
+    "paneProperties.horzGridProperties.style": 2,
+    "paneProperties.vertGridProperties.style": 1,
+    "paneProperties.vertGridProperties.visible": false,
+    "paneProperties.crossHairProperties.color": "#8a93a6",
+    "scalesProperties.textColor": "#c9d1e0",
+    "mainSeriesProperties.style": 1,
+    "mainSeriesProperties.candleStyle.upColor": "#22ab94",
+    "mainSeriesProperties.candleStyle.downColor": "#f7525f",
+    "mainSeriesProperties.candleStyle.wickUpColor": "#22ab94",
+    "mainSeriesProperties.candleStyle.wickDownColor": "#f7525f",
+    "mainSeriesProperties.candleStyle.borderUpColor": "#22ab94",
+    "mainSeriesProperties.candleStyle.borderDownColor": "#f7525f",
+    "mainSeriesProperties.candleStyle.drawBorder": false,
+    "mainSeriesProperties.priceAxisProperties.log": true
+  }
+}

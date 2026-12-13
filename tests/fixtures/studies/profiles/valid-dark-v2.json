@@ -1,0 +1,28 @@
+{
+  "format": "tide.chart-profile",
+  "schemaVersion": 2,
+  "revision": 3,
+  "name": "Night desk",
+  "theme": {
+    "mode": "dark",
+    "colors": {
+      "background": "#0E1116",
+      "text": "#e6e6e6",
+      "grid": "rgba(255, 255, 255, 0.08)",
+      "candleUp": "#2fbf71",
+      "candleDown": "#e5484d",
+      "wickUp": "#2fbf71",
+      "wickDown": "#e5484d"
+    },
+    "grid": { "vertical": { "visible": false, "style": "dotted" }, "horizontal": { "visible": true, "style": "dashed" } }
+  },
+  "chart": { "type": "candles", "candleStyle": { "showWicks": true, "showBorders": false } },
+  "priceScale": { "mode": "log", "position": "right", "autoScale": true },
+  "timeScale": { "rightOffsetBars": 10, "barSpacingPx": 6, "showSeconds": false, "hourCycle": "h23" },
+  "indicators": [
+    { "id": "ema20", "spec": { "params": { "kind": "EMA", "period": 20, "seed": "sma" }, "source": "close" }, "visible": true, "style": { "colors": { "value": "#f5a623" }, "lineWidth": 2 } },
+    { "id": "bb", "spec": { "params": { "kind": "BB", "period": 20, "multiplier": 2 } }, "visible": false },
+    { "id": "rsi", "spec": { "params": { "kind": "RSI", "period": 14 } } }
+  ],
+  "layers": { "grid": true, "volume": false, "crosshair": true, "indicators": true, "events": true }
+}

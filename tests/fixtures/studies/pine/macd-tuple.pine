@@ -1,0 +1,4 @@
+//@version=6
+indicator("MACD")
+[m, s, h] = ta.macd(close, 12, 26, 9)
+plot(m)

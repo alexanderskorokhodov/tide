@@ -1,20 +1,20 @@
-# ADR-0007 · Research snapshot: versioned JSON, миграции, restore через агрегат
+# ADR-0007 · Research snapshot: versioned JSON, migrations, restore through the aggregate
 
-- Статус: **Proposed** · 2026-12-13
-- Требование: ТЗ §10, §13 (getSnapshot/restoreSnapshot); контракт §8, §15.2; workspace §17.1/17.4; UXE-018/020
+- Status: **Proposed** · 2026-12-13
+- Requirement: spec §10, §13 (getSnapshot/restoreSnapshot); contract §8, §15.2; workspace §17.1/17.4; UXE-018/020
 
-## Решение
-1. `ResearchSnapshot = {schema: "tide.research", version, scope, research: ResearchState, view: {viewport (доменные ключи), chartType, priceScaleMode, panels}}`. Без баров, тиков, секретов, пикселей, индексов. Цель ≤ 64 KiB (контракт workspace §17.4, бюджет для проверки).
-2. `application/persistence`: `migrate(unknown) → Result<Latest>` — цепочка чистых функций `vN → vN+1`; неизвестная/будущая версия → `incompatible_schema`.
-3. Restore = `ResearchSession.restore(state)` + `ChartView` из viewport: те же инварианты, что у команд; при любой ошибке — **целиком** defaults + `persistenceUnavailable{reason}`; частичного применения нет.
-4. Приоритет: принудительный host intent → явный initial intent → совместимый сохранённый snapshot → defaults (открытие DEMOB из host не восстанавливает DEMOA).
-5. Запись: после committed команды/жеста и при `visibilitychange: hidden`, с debounce (начальное значение 250 ms — параметр для измерения, не SLA). Никогда на pointermove/tick/frame.
-6. `StoragePort` возвращает `Result`; blocked/quota → график продолжает работать, статус сохранения `limited`. Ключ = host-заданный `SnapshotScope`; `localStorage.clear()` запрещён.
-7. Snapshot-схема — **не** доменная модель и живёт вне `domain/`.
+## Decision
+1. `ResearchSnapshot = {schema: "tide.research", version, scope, research: ResearchState, view: {viewport (domain keys), chartType, priceScaleMode, panels}}`. No bars, ticks, secrets, pixels, indices. Target ≤ 64 KiB (workspace contract §17.4, a budget to verify).
+2. `application/persistence`: `migrate(unknown) → Result<Latest>` — a chain of pure functions `vN → vN+1`; unknown/future version → `incompatible_schema`.
+3. Restore = `ResearchSession.restore(state)` + `ChartView` from the viewport: the same invariants as for commands; on any error — defaults **entirely** + `persistenceUnavailable{reason}`; no partial application.
+4. Priority: forced host intent → explicit initial intent → compatible saved snapshot → defaults (opening DEMOB from the host does not restore DEMOA).
+5. Writes: after a committed command/gesture and on `visibilitychange: hidden`, with debounce (initial value 250 ms — a parameter to be measured, not an SLA). Never on pointermove/tick/frame.
+6. `StoragePort` returns a `Result`; blocked/quota → the chart keeps working, save status is `limited`. Key = host-provided `SnapshotScope`; `localStorage.clear()` is forbidden.
+7. The snapshot schema is **not** the domain model and lives outside `domain/`.
 
-## Альтернативы
-- Хранить `ResolvedBase`/значения доходностей — быстрее restore, но устаревает при сверке истории; хранится только intent.
-- IndexedDB кэш истории — opt-in позже (контракт §8).
+## Alternatives
+- Storing `ResolvedBase`/return values — faster restore, but goes stale when history is reconciled; only the intent is stored.
+- IndexedDB history cache — opt-in later (contract §8).
 
-## Критерий провала
-GV-PS-01…05 падают; размер snapshot > 64 KiB на типичном исследовании; запись в storage при hover.
+## Failure criterion
+GV-PS-01…05 fail; snapshot size > 64 KiB for a typical research session; a storage write on hover.

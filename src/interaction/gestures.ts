@@ -4,7 +4,13 @@
  * vertical page scrolling), two-finger pinch zooms around the midpoint, a tap pins the
  * inspector. Trackpad pinch arrives as ctrl+wheel. All listeners are owned by the tracker.
  */
-import type { ResourceTracker } from '../sdk/resources';
+
+/** What gestures need from the owner of listeners and timers (the SDK's ResourceTracker fits). */
+export interface GestureResources {
+  listen<K extends keyof HTMLElementEventMap>(target: HTMLElement, type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions | boolean): () => void;
+  timeout(fn: () => void, ms: number): number;
+  clearTimeout(id: number | null): void;
+}
 
 export interface GestureHandlers {
   hover(x: number, y: number): void;
@@ -15,7 +21,19 @@ export interface GestureHandlers {
   zoomAt(factor: number, x: number): void;
   /** Interaction committed (drag released, wheel idle, pinch released). */
   commit(): void;
+  /**
+   * Price scale (optional). `hitTest` decides what a press at (x, y) grabs: the plot (pan) or the
+   * price axis (vertical drag / wheel scales prices, TradingView-like). `scalePrice` gets a factor
+   * (> 1 stretches, < 1 compresses) and the pointer y; `panPrice` gets vertical pixels of a plot
+   * drag (the owner ignores it while the price scale is automatic).
+   */
+  hitTest?(x: number, y: number): 'plot' | 'price-axis';
+  scalePrice?(factor: number, y: number): void;
+  panPrice?(dyPx: number): void;
 }
+
+/** Pixels of vertical axis drag per e-fold of price span. */
+const AXIS_DRAG_PX = 200;
 
 interface P {
   x: number;
@@ -25,13 +43,16 @@ interface P {
   type: string;
 }
 
-export function attachGestures(el: HTMLElement, res: ResourceTracker, h: GestureHandlers): void {
+export function attachGestures(el: HTMLElement, res: GestureResources, h: GestureHandlers): void {
   const pts = new Map<number, P>();
   let dragging = false;
   let pinchDist = 0;
   let pinchMid = 0;
   let lastTap = { t: 0, x: 0, y: 0 };
   let wheelTimer = -1;
+  /** What the current single-pointer drag grabbed. */
+  let grab: 'plot' | 'price-axis' = 'plot';
+  const hit = (x: number, y: number) => h.hitTest?.(x, y) ?? 'plot';
 
   const local = (e: PointerEvent | WheelEvent) => {
     const r = el.getBoundingClientRect();
@@ -42,6 +63,7 @@ export function attachGestures(el: HTMLElement, res: ResourceTracker, h: Gesture
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const { x, y } = local(e);
     pts.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
+    if (pts.size === 1) grab = hit(x, y);
     try {
       el.setPointerCapture(e.pointerId);
     } catch {
@@ -59,7 +81,10 @@ export function attachGestures(el: HTMLElement, res: ResourceTracker, h: Gesture
     const { x, y } = local(e);
     const p = pts.get(e.pointerId);
     if (!p) {
-      if (e.pointerType === 'mouse') h.hover(x, y);
+      if (e.pointerType === 'mouse') {
+        el.style.cursor = hit(x, y) === 'price-axis' ? 'ns-resize' : '';
+        h.hover(x, y);
+      }
       return;
     }
     if (pts.size >= 2) {
@@ -76,11 +101,16 @@ export function attachGestures(el: HTMLElement, res: ResourceTracker, h: Gesture
       return;
     }
     const dx = x - p.x;
+    const dy = y - p.y;
     if (!dragging && Math.hypot(x - p.sx, y - p.sy) > (p.type === 'mouse' ? 3 : 8)) dragging = true;
     p.x = x;
     p.y = y;
     if (dragging) {
-      h.panBy(dx);
+      if (grab === 'price-axis') h.scalePrice?.(Math.exp(-dy / AXIS_DRAG_PX), p.sy);
+      else {
+        h.panBy(dx);
+        if (dy) h.panPrice?.(dy);
+      }
       e.preventDefault();
     } else if (p.type === 'mouse') h.hover(x, y);
   });
@@ -99,7 +129,8 @@ export function attachGestures(el: HTMLElement, res: ResourceTracker, h: Gesture
     }
     if (dragging) {
       dragging = false;
-      h.commit();
+      // a price-axis drag changes only the vertical scale: not a view to go back to or to persist
+      if (grab !== 'price-axis') h.commit();
       return;
     }
     if (cancelled) return;
@@ -123,11 +154,14 @@ export function attachGestures(el: HTMLElement, res: ResourceTracker, h: Gesture
     'wheel',
     (e: WheelEvent) => {
       e.preventDefault();
-      const { x } = local(e);
+      const { x, y } = local(e);
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
       const dx = e.deltaX * unit;
       const dy = e.deltaY * unit;
-      if (Math.abs(dx) > Math.abs(dy)) h.panBy(-dx);
+      if (h.scalePrice && hit(x, y) === 'price-axis') {
+        if (dy) h.scalePrice(Math.exp(-dy * 0.0022), y);
+        return;
+      } else if (Math.abs(dx) > Math.abs(dy)) h.panBy(-dx);
       else h.zoomAt(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0022)), x);
       res.clearTimeout(wheelTimer);
       wheelTimer = res.timeout(() => h.commit(), 300);

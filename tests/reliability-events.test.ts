@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { installFakeDom } from './reliability-fakedom';
+import { StubSource, resp, minuteBars, settle, BASE, DAY } from './reliability-stub';
+installFakeDom();
+const { TideChart } = await import('../src/sdk/tide');
+const priv = (c: unknown) => c as any;
+
+describe('S2 events after switch, new series loads fine', () => {
+  it('old symbol daily answer lands before new primary page: notice / eventDaily / requests', async () => {
+    const src = new StubSource();
+    const c = new TideChart(document.body as unknown as HTMLElement, { dataSource: src, symbol: 'AAA', interval: '1min', persistence: false } as never);
+    await settle();
+    src.hist[0].resolve(resp(minuteBars(10, src.clock - 60_000)));
+    await settle();
+    c.toggleEvents(true);
+    await settle();
+    const ev = src.events[0];
+    c.setSeries('BBB');
+    await settle();
+    console.log('events request for AAA aborted on switch?', ev.signal.aborted);
+    ev.resolve({ events: [{ id: 'e1', symbol: 'AAA', type: 'earnings', date: '2026-01-20' } as never], issues: [] });
+    await settle();
+    const daily = src.hist.find((h) => h.req.symbol === 'AAA' && h.req.interval === '1day');
+    console.log('AAA daily request issued after switch (late events answer passed the guard)?', Boolean(daily));
+    // now: events answered BEFORE the switch, daily lands after the switch
+    const src2 = new StubSource();
+    const c2 = new TideChart(document.body as unknown as HTMLElement, { dataSource: src2, symbol: 'AAA', interval: '1min', persistence: false } as never);
+    await settle();
+    src2.hist[0].resolve(resp(minuteBars(10, src2.clock - 60_000)));
+    await settle();
+    c2.toggleEvents(true);
+    await settle();
+    src2.events[0].resolve({ events: [{ id: 'e1', symbol: 'AAA', type: 'earnings', date: '2026-01-20' } as never], issues: [] });
+    await settle();
+    const d2 = src2.hist.find((h) => h.req.symbol === 'AAA' && h.req.interval === '1day')!;
+    c2.setSeries('BBB');
+    await settle();
+    console.log('AAA daily request aborted on switch?', d2.signal.aborted);
+    d2.resolve(resp(Array.from({ length: 30 }, (_, i) => ({ t: BASE + i * DAY, o: 1, h: 1, l: 1, c: 1, v: 1 })), true));
+    await settle();
+    const n1 = priv(c2).notices.map((n: any) => n.text);
+    console.log('while BBB primary still loading:', { eventDaily: priv(c2).eventDaily?.symbol, eventsLoading: priv(c2).eventsLoading, notices: n1 });
+    src2.pendingFor('BBB')[0].resolve(resp(minuteBars(10, src2.clock - 60_000)));
+    await settle();
+    const n2 = priv(c2).notices.map((n: any) => n.text);
+    console.log('BBB loaded, BBB events pending:', { eventDaily: priv(c2).eventDaily?.symbol, eventsLoading: priv(c2).eventsLoading, notices: n2 });
+    expect(n1.some((t: string) => t.includes('AAA'))).toBe(false);
+    c.destroy();
+    c2.destroy();
+  });
+});

@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-04",
+  "why": "Intl.DateTimeFormat in the domain"
+}

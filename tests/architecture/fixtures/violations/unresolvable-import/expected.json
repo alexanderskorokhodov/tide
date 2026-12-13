@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-13",
+  "why": "a specifier that does not resolve is a failure, not a skip"
+}

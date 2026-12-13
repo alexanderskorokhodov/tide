@@ -1,32 +1,31 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Tide · Local Prototype v0.1 · Playground</title>
+    <title>Tide</title>
     <link rel="stylesheet" href="./playground.css" />
   </head>
   <body>
     <header class="pg-head">
-      <div>
-        <strong>Tide</strong> <span class="pg-muted">Local Prototype v0.1 · playground хоста (не часть UI библиотеки)</span>
-      </div>
-      <div class="pg-head-actions">
-        <span class="pg-muted">Данные: Twelve Data</span>
+      <div class="pg-brand"><strong>Tide</strong><span class="pg-muted" data-i18n="subtitle">Market analysis</span></div>
+      <!-- engineering tools: only with ?dev (not part of the product) -->
+      <nav class="pg-head-actions" id="pg-eng" hidden aria-label="Engineering tools">
         <button id="pg-dev-toggle" type="button" aria-expanded="false" aria-controls="pg-dev">Dev panel</button>
-        <a href="./harness.html">Harness (ручной ввод)</a>
-      </div>
+        <a href="./harness.html">Harness</a>
+        <a href="./bench.html">Engineering report</a>
+      </nav>
     </header>
     <main class="pg-main">
-      <section class="pg-host" aria-label="Приложение хоста">
+      <section class="pg-host" aria-label="Chart" data-i18n-label="chart">
         <div id="pg-unavailable" class="pg-unavailable" hidden>
-          <strong>Нет доступа к Twelve Data</strong>
-          <p>Причина: <span data-reason></span>.</p>
-          <p>Добавьте ключ в <code>.env.local</code> рядом с <code>package.json</code> (строка <code>TWELVE_DATA_API_KEY=…</code>) и перезапустите <code>npm run dev</code>. Ключ читает только локальный сервер.</p>
+          <strong data-i18n="noSourceTitle">Data source not connected</strong>
+          <p data-i18n="noSourceText">Quotes are unavailable right now. Please try again later.</p>
+          <p class="pg-eng-only" hidden>For developers: <span data-reason></span>. Add the key to <code>.env.local</code> next to <code>package.json</code> (format in <code>.env.example</code>) and restart <code>npm run dev</code>. Only the local server reads the key.</p>
         </div>
         <div id="chart-1" class="pg-chart"></div>
         <div id="chart-2-wrap" class="pg-chart-wrap" hidden>
-          <div class="pg-sub">Второй независимый экземпляр (свой storage key; общий data source)</div>
+          <div class="pg-sub" data-i18n="second">Second independent instance (own storage key; shared data source)</div>
           <div id="chart-2" class="pg-chart pg-chart-2"></div>
         </div>
       </section>

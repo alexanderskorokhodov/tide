@@ -2,12 +2,47 @@
  * Tide public SDK entry point. The returned object exposes only the documented operations;
  * raw series and internal structures are not reachable from the facade.
  */
+// Default typography = Twelve Data's: Montserrat (text) and Roboto Mono (numbers), self-hosted from
+// the open-licensed @fontsource packages (OFL-1.1) — bundled, no request to a font CDN.
+import '@fontsource/montserrat/400.css';
+import '@fontsource/montserrat/500.css';
+import '@fontsource/montserrat/600.css';
+import '@fontsource/montserrat/700.css';
+import '@fontsource/roboto-mono/400.css';
+import '@fontsource/roboto-mono/500.css';
+import '@fontsource/roboto-mono/700.css';
 import './tide.css';
+import './tide-disclosure.css';
 import { TideChart } from './tide';
 import type { Tide, TideOptions, TideEventMap, TideEventName } from './types';
 
 export type * from './types';
-export { TwelveDataSource } from '../data/twelveDataSource';
+import { TwelveDataSource as TwelveDataSourceImpl } from '../data/twelveDataSource';
+import { ianaZone } from '../platform/zone';
+import { browserLanguages } from '../platform/locale';
+import { resolveLocale, type ResolvedLocale } from './i18n';
+
+export type { ResolvedLocale as TideResolvedLocale };
+
+/**
+ * The language Tide will use for `TideOptions.locale` (default 'auto'), so a host page can match
+ * its own texts to the widget (ADR-0016). Pass the same `languages` as `TideOptions.messages` keys
+ * if you add catalogs.
+ */
+export function detectLocale(locale?: string, languages: readonly string[] = ['en', 'ru']): ResolvedLocale {
+  return resolveLocale(locale, browserLanguages(), languages);
+}
+
+/** Twelve Data source wired with the platform's IANA zone rules (the core needs no tz database). */
+export class TwelveDataSource extends TwelveDataSourceImpl {
+  /**
+   * @param options.logoUrl original Twelve Data logo for light backgrounds, served by the host.
+   * @param options.logoUrlOnDark original variant for dark backgrounds (optional).
+   */
+  constructor(options: { logoUrl?: string; logoUrlOnDark?: string } = {}) {
+    super(ianaZone, options);
+  }
+}
 export type { DataSource, HistoryRequest, HistoryResponse, StreamMessage, SourceCapabilities } from '../data/source';
 export { DataError } from '../data/source';
 
@@ -49,6 +84,16 @@ export function createTide(container: HTMLElement, options: TideOptions = {}): T
       return chart.on(event, listener);
     },
     getDiagnostics: () => chart.diagnostics(),
+    getAnalytics: () => chart.analytics(),
+    setRules: guard((rules) => {
+      if (!Array.isArray(rules)) throw new TypeError('setRules: expected an array of rules');
+      return chart.setSignalRules(rules);
+    }, { accepted: [], rejected: [] }),
+    onSignal(listener) {
+      if (destroyed || typeof listener !== 'function') return () => {};
+      return chart.on('signal', listener);
+    },
+    getSignals: () => chart.signalsState(),
     destroy() {
       if (destroyed) return;
       chart.destroy();

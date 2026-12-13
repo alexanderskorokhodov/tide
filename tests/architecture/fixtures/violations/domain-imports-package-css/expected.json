@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-05",
+  "why": "domain imports a package stylesheet (@fontsource/montserrat/400.css)"
+}

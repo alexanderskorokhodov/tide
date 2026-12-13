@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-09",
+  "why": "browser entry reaches node:* transitively"
+}

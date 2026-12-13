@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-01",
+  "why": "import('…') type reference to an adapter"
+}

@@ -1,0 +1,1 @@
+{ "format": "tide.chart-profile", "schemaVersion": 2, "theme": { "mode": "light", "colors": { "background": "red; background-image: url(https://example.invalid/x)", "text": "expression(alert(1))", "grid": "var(--x)", "accent": "#12345" } }, "name": "evil\u001b[31m" }

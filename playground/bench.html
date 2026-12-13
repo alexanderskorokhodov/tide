@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tide · Engineering Report</title>
+    <style>
+      body { margin: 0; font: 13px/1.4 -apple-system, BlinkMacSystemFont, sans-serif; padding: 12px; }
+      #chart { height: 480px; width: 960px; }
+      pre { font-size: 11px; background: #8881; padding: 6px; max-width: 960px; overflow: auto; white-space: pre-wrap; }
+      table { border-collapse: collapse; max-width: 960px; margin: 10px 0; font-size: 12px; }
+      th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid #8884; vertical-align: top; }
+      td.z-tide { color: #1a7f4b; }
+      td.z-ext { color: #a35c00; }
+      .lead { max-width: 960px; }
+    </style>
+  </head>
+  <body>
+    <h1 style="font-size:18px;margin:4px 0">Tide · Engineering Report</h1>
+    <p class="lead"><a href="./index.html?dev">← Продукт</a> · Инженерный стенд, не часть продукта. Два раздельных замера:
+      <b>движок</b> — одинаковые локальные синтетические данные, только публичный API (<code>createTide</code>, <code>setHistory</code>, <code>pushLiveUpdate</code>) и DOM-события, без сети; и
+      <b>сквозная загрузка</b> — реальный Twelve Data через локальный адаптер (расходует API credits, запускается только кнопкой). Время API никогда не входит в метрики движка.</p>
+    <p>
+      <button id="run">Замер движка</button>
+      <button id="run-e2e">Сквозная загрузка (Twelve Data)</button>
+      <a id="download" hidden>Скачать JSON</a>
+      <span id="status">Готов.</span>
+    </p>
+    <div id="table"></div>
+    <div id="chart"></div>
+    <pre id="out"></pre>
+    <script>
+      // ?sched=mc — frame scheduler for a hidden/background tab, where the browser throttles rAF
+      // to ~1 Hz. Callbacks still run in registration order inside one "frame" task, so the
+      // bracketing measurement in bench.ts is unchanged; it measures CPU (recording) cost of a
+      // frame, not compositor/vsync latency. Installed before the SDK module loads.
+      if (new URLSearchParams(location.search).get('sched') === 'mc') {
+        const ch = new MessageChannel();
+        let queue = [];
+        let ids = 0;
+        let pending = false;
+        const cancelled = new Set();
+        ch.port1.onmessage = () => {
+          pending = false;
+          const run = queue;
+          queue = [];
+          const now = performance.now();
+          for (const [id, cb] of run) if (!cancelled.delete(id)) cb(now);
+        };
+        window.requestAnimationFrame = (cb) => {
+          const id = ++ids;
+          queue.push([id, cb]);
+          if (!pending) {
+            pending = true;
+            ch.port2.postMessage(0);
+          }
+          return id;
+        };
+        window.cancelAnimationFrame = (id) => cancelled.add(id);
+        window.__tideBenchScheduler = 'messagechannel';
+      }
+    </script>
+    <script type="module" src="./bench.ts"></script>
+  </body>
+</html>

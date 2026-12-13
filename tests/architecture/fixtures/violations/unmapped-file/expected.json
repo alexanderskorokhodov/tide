@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-00",
+  "why": "a file outside every module"
+}

@@ -1,0 +1,9 @@
+{
+  "format": "tide.chart-profile",
+  "schemaVersion": 1,
+  "name": "Draft v1 profile",
+  "theme": "dark",
+  "colors": { "background": "#101010", "up": "#00aa55", "down": "#dd3344", "grid": "#222222" },
+  "chartType": "line",
+  "indicators": [ { "type": "EMA", "period": 50, "color": "#ffaa00" }, { "type": "SMA", "period": 200, "visible": false } ]
+}

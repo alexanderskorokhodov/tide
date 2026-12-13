@@ -1,0 +1,124 @@
+/*
+ * Semantic data status and Developer Diagnostics Mode (ADR-0017).
+ * Kept apart from tide.css: status tones by meaning, the live pulse, the on-demand
+ * "how it is computed" blocks and the developer panel. Hosts override the same --tide-* tokens.
+ */
+
+/* ---- status line: tone by meaning, never "green" unless prices are actually live */
+.tide-state.tide-neutral {
+  color: var(--tide-muted);
+}
+.tide-state.tide-neutral .tide-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--tide-muted);
+}
+.tide-state[data-kind='live'] {
+  color: var(--tide-up-text, var(--tide-up));
+}
+.tide-state[data-kind='live'] .tide-dot {
+  animation: tide-live-pulse 2s ease-out infinite;
+}
+.tide-state[data-kind='reconnecting'] .tide-dot,
+.tide-state[data-kind='connecting'] .tide-dot,
+.tide-state[data-kind='loading'] .tide-dot {
+  animation: tide-wait 1.2s ease-in-out infinite;
+}
+.tide-state .tide-asof {
+  font-variant-numeric: tabular-nums;
+}
+.tide-status[data-compact] .tide-asof {
+  display: none;
+}
+@keyframes tide-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--tide-up) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+@keyframes tide-wait {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tide-state .tide-dot {
+    animation: none !important;
+  }
+}
+
+/* ---- "how it is computed": methodology on demand, not in the way of the action */
+.tide-disclose {
+  margin: 4px 0 8px;
+  font-size: 11px;
+  color: var(--tide-muted);
+}
+.tide-disclose > summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.tide-disclose > summary:focus-visible {
+  outline: 2px solid var(--tide-focus);
+  outline-offset: 2px;
+}
+.tide-disclose[open] > summary {
+  margin-bottom: 4px;
+}
+
+/* ---- Developer Diagnostics Mode */
+.tide-diag {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 6;
+  max-width: min(440px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e8edf3;
+  background: rgba(17, 22, 29, 0.88);
+  border-radius: 6px;
+  pointer-events: auto;
+}
+.tide-diag-toggle {
+  all: unset;
+  display: block;
+  padding: 4px 8px;
+  cursor: pointer;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.tide-diag-toggle:focus-visible {
+  outline: 2px solid #8ab4ff;
+}
+.tide-diag-toggle::before {
+  content: '▾ ';
+}
+.tide-diag-toggle[aria-expanded='false']::before {
+  content: '▸ ';
+}
+.tide-diag-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 1px 10px;
+  margin: 0;
+  padding: 0 8px 6px;
+}
+.tide-diag-list dt {
+  color: #9fb0c3;
+}
+.tide-diag-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- manual price scale: the way back to autoscale sits on the axis that was changed */
+.tide-price-auto {
+  position: absolute;
+  z-index: 5;
+  min-width: 0;
+  padding: 1px 6px;
+  font-size: 11px;
+}

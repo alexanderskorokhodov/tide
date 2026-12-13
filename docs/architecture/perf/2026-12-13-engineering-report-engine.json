@@ -1,0 +1,369 @@
+{
+ "$comment": "OBSERVED. Tide Engineering Report, engine part (playground/bench.html, frozen vite build, ?sched=mc because the in-app browser pane was hidden: frames are timed as main-thread CPU, GPU raster/composite not included). One run, one device. 1500 bars is the first size of the run and includes JIT warm-up. Heap from performance.memory is coarse (Chromium updates it lazily). Abridged from the stand's JSON (frame/input split and per-scenario long tasks omitted: all long-task counts were 0).",
+ "kind": "tide-engineering-report/engine",
+ "at": "2026-12-13T14:40:40.022Z",
+ "build": {
+  "commit": "5df6bb3",
+  "dirty": true,
+  "builtAt": "2026-12-13T14:40:37.105Z"
+ },
+ "device": {
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Claude/19.9903.1 Chrome/156.0.8078.129 Safari/537.36",
+  "platform": "MacIntel",
+  "hardwareConcurrency": 10,
+  "deviceMemoryGB": 16,
+  "dpr": 2,
+  "screen": "2560×1440",
+  "chartCss": "960×480",
+  "visibility": "visible",
+  "scheduler": "messagechannel",
+  "timerResolutionMs": 0.1
+ },
+ "method": {
+  "dataset": "deterministic LCG random walk, 1-min bars, 24×7 UTC (identical every run)",
+  "repeats": 15,
+  "framesPerInteraction": 60,
+  "network": "none"
+ },
+ "sizes": [
+  {
+   "bars": 1500,
+   "engineInitMs": {
+    "n": 15,
+    "p50": 6.4,
+    "p95": 9,
+    "max": 15.8,
+    "mean": 7.013
+   },
+   "dataProcessingMs": {
+    "n": 15,
+    "p50": 3.7,
+    "p95": 8.9,
+    "max": 10.6,
+    "mean": 4.387
+   },
+   "renderingMs": {
+    "n": 15,
+    "p50": 8.2,
+    "p95": 17.1,
+    "max": 27.9,
+    "mean": 10.42
+   },
+   "renderingNotDrawn": 0,
+   "uiResponseMs": {
+    "total": {
+     "n": 20,
+     "p50": 3.7,
+     "p95": 5.4,
+     "max": 5.9,
+     "mean": 3.835
+    },
+    "renders": {
+     "base": 20,
+     "overlay": 20
+    }
+   },
+   "interaction": {
+    "pan": {
+     "total": {
+      "n": 60,
+      "p50": 0.4,
+      "p95": 3.5,
+      "max": 10.5,
+      "mean": 1.047
+     },
+     "renders": {
+      "base": 61,
+      "overlay": 61
+     }
+    },
+    "zoom": {
+     "total": {
+      "n": 60,
+      "p50": 0.2,
+      "p95": 0.4,
+      "max": 0.6,
+      "mean": 0.257
+     },
+     "renders": {
+      "base": 60,
+      "overlay": 60
+     }
+    },
+    "crosshair": {
+     "total": {
+      "n": 60,
+      "p50": 0.1,
+      "p95": 0.2,
+      "max": 0.5,
+      "mean": 0.093
+     },
+     "renders": {
+      "base": 0,
+      "overlay": 60
+     }
+    }
+   },
+   "liveUpdateMs": {
+    "total": {
+     "n": 60,
+     "p50": 0.3,
+     "p95": 0.6,
+     "max": 1,
+     "mean": 0.315
+    },
+    "renders": {
+     "base": 61,
+     "overlay": 22
+    }
+   },
+   "liveUpdates": {
+    "append": 1501,
+    "replace": 59,
+    "partialFrames": 39
+   },
+   "idle2s": {
+    "baseRenders": 0,
+    "overlayRenders": 0
+   },
+   "longTasks": 0,
+   "memory": {
+    "heapMB": 12.2,
+    "heapAfterDestroyMB": 6.7,
+    "allResourcesReleased": true
+   }
+  },
+  {
+   "bars": 10000,
+   "engineInitMs": {
+    "n": 15,
+    "p50": 1.2,
+    "p95": 1.6,
+    "max": 3.8,
+    "mean": 1.227
+   },
+   "dataProcessingMs": {
+    "n": 15,
+    "p50": 1.1,
+    "p95": 2.9,
+    "max": 5.7,
+    "mean": 1.453
+   },
+   "renderingMs": {
+    "n": 15,
+    "p50": 2.2,
+    "p95": 3.8,
+    "max": 7.5,
+    "mean": 2.433
+   },
+   "renderingNotDrawn": 0,
+   "uiResponseMs": {
+    "total": {
+     "n": 20,
+     "p50": 0.4,
+     "p95": 0.6,
+     "max": 1.2,
+     "mean": 0.465
+    },
+    "renders": {
+     "base": 20,
+     "overlay": 20
+    }
+   },
+   "interaction": {
+    "pan": {
+     "total": {
+      "n": 60,
+      "p50": 0.2,
+      "p95": 0.4,
+      "max": 0.8,
+      "mean": 0.245
+     },
+     "renders": {
+      "base": 60,
+      "overlay": 60
+     }
+    },
+    "zoom": {
+     "total": {
+      "n": 60,
+      "p50": 0.2,
+      "p95": 0.3,
+      "max": 0.4,
+      "mean": 0.232
+     },
+     "renders": {
+      "base": 60,
+      "overlay": 60
+     }
+    },
+    "crosshair": {
+     "total": {
+      "n": 60,
+      "p50": 0.1,
+      "p95": 0.2,
+      "max": 1.1,
+      "mean": 0.117
+     },
+     "renders": {
+      "base": 0,
+      "overlay": 60
+     }
+    }
+   },
+   "liveUpdateMs": {
+    "total": {
+     "n": 60,
+     "p50": 0.3,
+     "p95": 0.6,
+     "max": 0.7,
+     "mean": 0.297
+    },
+    "renders": {
+     "base": 60,
+     "overlay": 2
+    }
+   },
+   "liveUpdates": {
+    "append": 10001,
+    "replace": 59,
+    "partialFrames": 58
+   },
+   "idle2s": {
+    "baseRenders": 0,
+    "overlayRenders": 0
+   },
+   "longTasks": 0,
+   "memory": {
+    "heapMB": 14.2,
+    "heapAfterDestroyMB": 11.1,
+    "allResourcesReleased": true
+   }
+  },
+  {
+   "bars": 50000,
+   "engineInitMs": {
+    "n": 15,
+    "p50": 1.1,
+    "p95": 1.8,
+    "max": 2.1,
+    "mean": 1.133
+   },
+   "dataProcessingMs": {
+    "n": 15,
+    "p50": 4.4,
+    "p95": 6.7,
+    "max": 8.4,
+    "mean": 5.12
+   },
+   "renderingMs": {
+    "n": 15,
+    "p50": 5.5,
+    "p95": 8.4,
+    "max": 9.9,
+    "mean": 6.327
+   },
+   "renderingNotDrawn": 0,
+   "uiResponseMs": {
+    "total": {
+     "n": 20,
+     "p50": 0.6,
+     "p95": 1,
+     "max": 1,
+     "mean": 0.595
+    },
+    "renders": {
+     "base": 20,
+     "overlay": 20
+    }
+   },
+   "interaction": {
+    "pan": {
+     "total": {
+      "n": 60,
+      "p50": 0.4,
+      "p95": 0.8,
+      "max": 1.2,
+      "mean": 0.507
+     },
+     "renders": {
+      "base": 60,
+      "overlay": 60
+     }
+    },
+    "zoom": {
+     "total": {
+      "n": 60,
+      "p50": 0.4,
+      "p95": 0.7,
+      "max": 1.3,
+      "mean": 0.437
+     },
+     "renders": {
+      "base": 60,
+      "overlay": 60
+     }
+    },
+    "crosshair": {
+     "total": {
+      "n": 60,
+      "p50": 0.1,
+      "p95": 0.2,
+      "max": 0.3,
+      "mean": 0.087
+     },
+     "renders": {
+      "base": 0,
+      "overlay": 60
+     }
+    }
+   },
+   "liveUpdateMs": {
+    "total": {
+     "n": 60,
+     "p50": 0.4,
+     "p95": 0.7,
+     "max": 1,
+     "mean": 0.457
+    },
+    "renders": {
+     "base": 60,
+     "overlay": 2
+    }
+   },
+   "liveUpdates": {
+    "append": 50001,
+    "replace": 59,
+    "partialFrames": 58
+   },
+   "idle2s": {
+    "baseRenders": 0,
+    "overlayRenders": 0
+   },
+   "longTasks": 0,
+   "memory": {
+    "heapMB": 36.1,
+    "heapAfterDestroyMB": 14.4,
+    "allResourcesReleased": true
+   }
+  }
+ ],
+ "stateRecovery": {
+  "bars": 10000,
+  "ms": {
+   "n": 15,
+   "p50": 2.6,
+   "p95": 4,
+   "max": 4.3,
+   "mean": 2.587
+  },
+  "contextRestored": true
+ },
+ "cleanup": {
+  "cycles": 30,
+  "instancesWithLeftResources": 0,
+  "heapStartMB": 14.4,
+  "heapEndMB": 23,
+  "heapDeltaMB": 8.6
+ }
+}

@@ -1,0 +1,5 @@
+//@version=6
+indicator("Unused", overlay=true)
+a = ta.sma(close, 10)
+b = ta.ema(close, 30)
+plot(b)

@@ -1,0 +1,4 @@
+//@version=6
+indicator("Fn", overlay=true)
+f(x) => ta.sma(x, 3)
+plot(f(close))

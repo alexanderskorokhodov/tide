@@ -1,22 +1,22 @@
-# ADR-0006 · SeriesStore: идентичность баров, merge/dedupe/late/reconcile
+# ADR-0006 · SeriesStore: bar identity, merge/dedupe/late/reconcile
 
-- Статус: **Proposed** · 2026-12-13
-- Требование: ТЗ §6, §11, §16; контракт §9, §10, §11; API-010/011 (нет sequence в WS), README хакатона (duplicates, gaps, out-of-order)
+- Status: **Proposed** · 2026-12-13
+- Requirement: spec §6, §11, §16; contract §9, §10, §11; API-010/011 (no sequence in WS), hackathon README (duplicates, gaps, out-of-order)
 
-## Решение
-1. Агрегат на `SeriesKey`; уникальность по `BarKey`; упорядоченность; `revision` монотонна; наружу — только immutable `SeriesReadModel`.
-2. История: идемпотентный upsert; final заменяет provisional; provisional не заменяет final.
-3. Observation → только provisional-бар своего бакета в пределах `lateWindowBuckets` (по умолчанию 1): open/close по `observedAt` с tie-break `arrivalSeq` (локальное правило, задокументировано как не-биржевой порядок); high/low — экстремумы; `volume = null`; `dayVolume` не суммируется. Точная копия observation — `duplicateIgnored`.
-4. Observation в final-бар или старше окна → `staleNeedsReconcile(range)`; application планирует ограниченный targeted reconcile через `HistoryPort`.
-5. Пропуски по календарю → `GapRecord`; закрытый рынок не gap; никаких фиктивных свечей/нулевых объёмов.
-6. Stale-ответы отсекает **application** (generation guard), не store: store не знает о сетевых запросах.
+## Decision
+1. Aggregate per `SeriesKey`; uniqueness by `BarKey`; ordering; `revision` is monotonic; only an immutable `SeriesReadModel` is exposed.
+2. History: idempotent upsert; final replaces provisional; provisional does not replace final.
+3. Observation → only the provisional bar of its own bucket within `lateWindowBuckets` (default 1): open/close by `observedAt` with tie-break `arrivalSeq` (a local rule, documented as non-exchange ordering); high/low — extremes; `volume = null`; `dayVolume` is not summed. An exact copy of an observation — `duplicateIgnored`.
+4. Observation into a final bar or older than the window → `staleNeedsReconcile(range)`; application schedules a bounded targeted reconcile via `HistoryPort`.
+5. Calendar gaps → `GapRecord`; a closed market is not a gap; no fake candles/zero volumes.
+6. Stale responses are filtered out by **application** (generation guard), not by the store: the store does not know about network requests.
 
-## Альтернативы
-- Дедупликация по timestamp — ложна для WS без sequence (контракт §10: совпадающий timestamp не доказывает дубликат).
-- Event-sourcing журнала тиков — избыточно (контракт §15.2, P-06).
+## Alternatives
+- Deduplication by timestamp — wrong for WS without sequence (contract §10: a matching timestamp does not prove a duplicate).
+- Event-sourcing a tick journal — excessive (contract §15.2, P-06).
 
-## Цена
-Provisional-бары визуально отличаются и периодически сверяются с историей (REST-бюджет).
+## Cost
+Provisional bars are visually distinct and are periodically reconciled against history (REST budget).
 
-## Критерий провала
-GV-MD-01…06 падают; повторный replay fixture-потока с дубликатами/out-of-order увеличивает число баров.
+## Failure criterion
+GV-MD-01…06 fail; re-delivering ticks with duplicates/out-of-order (unit stubs or the host harness on real ticks) increases the number of bars.

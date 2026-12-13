@@ -1,0 +1,5 @@
+//@version=6
+indicator("Mut", overlay=true)
+len = 10
+len := 20
+plot(ta.sma(close, len))

@@ -1,0 +1,4 @@
+//@version=6
+strategy("Cross", overlay=true)
+if ta.crossover(ta.ema(close, 9), ta.ema(close, 21))
+    strategy.entry("L", strategy.long)

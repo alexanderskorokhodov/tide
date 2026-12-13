@@ -1,18 +1,18 @@
-# ADR-0010 · Рендеринг как адаптер: RenderModel (чистый) → Canvas (тупой)
+# ADR-0010 · Rendering as an adapter: RenderModel (pure) → Canvas (dumb)
 
-- Статус: **Proposed** · 2026-12-13
-- Требование: ТЗ §6 (нет idle-перерисовки, Retina, separation), §14 (различимость не только цветом); контракт §4 (renderer получает примитивы), §15.3 («Canvas can draw render primitives/labels, not compute financial meanings»)
+- Status: **Proposed** · 2026-12-13
+- Requirement: spec §6 (no idle redraws, Retina, separation), §14 (distinguishability not by color alone); contract §4 (renderer receives primitives), §15.3 ("Canvas can draw render primitives/labels, not compute financial meanings")
 
-## Решение
-1. `presentation/render-model` — чистые функции: `(ChartView, scales, SeriesReadModel | ReturnSeries[], themeTokens, textMetrics) → PlotPrimitive[]` по слоям (grid/axes, series, markers, overlay-crosshair). Без DOM; переносимо (Flutter `CustomPainter` рисует те же примитивы).
-2. `adapters/browser/canvas` только рисует примитивы с учётом `devicePixelRatio`; измерение текста — через порт `TextMetricsPort` (Canvas `measureText` в браузере).
-3. Инвалидация по слоям: данные/оси vs hover-overlay; рендер только по `requestFrame` при грязном флаге; в покое — 0 кадров (diagnostics считает отрисовки).
-4. Тема: CSS custom properties → нормализованные токены один раз на смену темы, не на кадр.
-5. Сравниваемые ряды различаются stroke-стилем + формой маркера + подписью, не только цветом.
+## Decision
+1. `presentation/render-model` — pure functions: `(ChartView, scales, SeriesReadModel | ReturnSeries[], themeTokens, textMetrics) → PlotPrimitive[]` by layer (grid/axes, series, markers, overlay-crosshair). No DOM; portable (Flutter `CustomPainter` draws the same primitives).
+2. `adapters/browser/canvas` only draws primitives, taking `devicePixelRatio` into account; text measurement goes through the `TextMetricsPort` port (Canvas `measureText` in the browser).
+3. Per-layer invalidation: data/axes vs hover overlay; rendering only on `requestFrame` when the dirty flag is set; at rest — 0 frames (diagnostics counts draws).
+4. Theme: CSS custom properties → normalized tokens once per theme change, not per frame.
+5. Compared series are distinguished by stroke style + marker shape + label, not by color alone.
 
-## Альтернативы
-- Рисование прямо из доменных объектов в Canvas — быстрее написать, но переносит финансовый смысл в renderer и ломает портируемость.
-- Retained scene graph/WebGL — не нужно для объёмов v0.1.
+## Alternatives
+- Drawing directly from domain objects onto Canvas — faster to write, but moves financial meaning into the renderer and breaks portability.
+- Retained scene graph/WebGL — not needed for v0.1 volumes.
 
-## Критерий провала
-В `adapters/browser` или `presentation/ui` обнаружено вычисление доходности/базы (R-14); или в покое > 0 кадров за 5 с (diagnostics).
+## Failure criterion
+Return/base computation found in `adapters/browser` or `presentation/ui` (R-14); or > 0 frames over 5 s at rest (diagnostics).

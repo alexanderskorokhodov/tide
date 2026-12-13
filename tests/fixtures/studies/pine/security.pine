@@ -1,0 +1,4 @@
+//@version=6
+indicator("HTF EMA", overlay=true)
+htf = request.security(syminfo.tickerid, "D", ta.ema(close, 20))
+plot(htf)

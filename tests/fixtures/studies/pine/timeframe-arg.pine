@@ -1,0 +1,3 @@
+//@version=6
+indicator("MTF", overlay=true, timeframe="60")
+plot(ta.sma(close, 5))

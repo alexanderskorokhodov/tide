@@ -6,7 +6,7 @@
  * `covers()` is false and the chart says so instead of inventing sessions. Re-check the list
  * against nyse.com before relying on dates near the edges.
  */
-import type { CalendarSpec } from '../core/calendar';
+import type { CalendarSpec } from '../core/market-data';
 
 export const XNYS: CalendarSpec = {
   id: 'XNYS (NYSE regular hours, 2020–2027)',

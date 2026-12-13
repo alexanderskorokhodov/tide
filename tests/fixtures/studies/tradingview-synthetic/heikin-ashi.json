@@ -1,0 +1,1 @@
+{ "$comment": "SYNTHETIC: data-transforming chart style must not be passed off as candles.", "theme": "dark", "overrides": { "mainSeriesProperties.style": 8 } }

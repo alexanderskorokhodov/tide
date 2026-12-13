@@ -1,28 +1,28 @@
-# ADR-0005 · Event clock: выравнивание по торговым сессиям календаря
+# ADR-0005 · Event clock: alignment by calendar trading sessions
 
-- Статус: **Proposed** · 2026-12-13
-- Требование: ТЗ §8 (правила временной привязки); MET-002/011; API-014/029; UXE-024–027; decision «CONDITIONAL GO Event Compare»
-- Разрешённое противоречие: workspace contract §9.2 откладывал «N торговых сессий» до надёжного календаря; более позднее локальное ТЗ §8 требует сессии −1/0/+k. Решение: сессии считаются **только** при явно переданном `SessionCalendar`; без него — `Unalignable(calendar_unknown)`, никаких подсчётов «по пришедшим барам».
+- Status: **Proposed** · 2026-12-13
+- Requirement: spec §8 (time anchoring rules); MET-002/011; API-014/029; UXE-024–027; decision "CONDITIONAL GO Event Compare"
+- Resolved contradiction: workspace contract §9.2 deferred "N trading sessions" until a reliable calendar exists; the later local spec §8 requires sessions −1/0/+k. Decision: sessions are counted **only** when a `SessionCalendar` is passed explicitly; without one — `Unalignable(calendar_unknown)`, no counting "by arrived bars".
 
-## Решение
-1. `EventRef{date: TradingDate, timing: bmo|amc|dmh|unknown}`; точный момент публикации не выдумывается (`EventPrecision = sessionTimed`).
-2. Таблица выравнивания (`alignEvent`):
-   - `bmo`: база = `prevSession(date)`, реакция = `date` (если торговый) иначе `nextSession(date)`;
-   - `amc`: база = `date` (если торговый) иначе `prevSession(date)`, реакция = `nextSession(date)`;
-   - `dmh`: база = `prevSession(date)`, реакция = `date`, `mixedSession = true`; `dmh` в неторговый день — противоречивые данные → `Unalignable(timing_inconsistent)` (так уже сделано в текущем `src/core/events.ts`);
-   - `unknown`: `Unalignable(timing_unknown)` — маркер виден, в сравнение не входит.
-3. `SessionOffset k` берётся из календаря; бара нет → точка `null` и видимый пропуск; бара базы нет → `base_missing` без отката на более ранний close.
-4. Каждое событие нормализуется к **собственной** базе; окно `EventWindow` одинаково для всех; Event Compare v0.1 работает на `1day` ряде независимо от interval основного графика.
-5. Предыдущие события выбираются **вручную** (тот же инструмент, тот же тип, строго раньше, ≤ 3). Автопоиск аналогов — NO GO.
-6. Отображаемые метрики: изменение в сессии 0 и в конце окна, траектория. Без «impact», «abnormal», p-values.
+## Decision
+1. `EventRef{date: TradingDate, timing: bmo|amc|dmh|unknown}`; the exact publication instant is not invented (`EventPrecision = sessionTimed`).
+2. Alignment table (`alignEvent`):
+   - `bmo`: base = `prevSession(date)`, reaction = `date` (if a trading day) otherwise `nextSession(date)`;
+   - `amc`: base = `date` (if a trading day) otherwise `prevSession(date)`, reaction = `nextSession(date)`;
+   - `dmh`: base = `prevSession(date)`, reaction = `date`, `mixedSession = true`; `dmh` on a non-trading day is contradictory data → `Unalignable(timing_inconsistent)` (already done this way in the current `src/core/events.ts`);
+   - `unknown`: `Unalignable(timing_unknown)` — the marker is visible but is not included in the comparison.
+3. `SessionOffset k` is taken from the calendar; no bar → a `null` point and a visible gap; no base bar → `base_missing` with no fallback to an earlier close.
+4. Each event is normalized to its **own** base; the `EventWindow` is the same for all; Event Compare v0.1 runs on a `1day` series regardless of the main chart's interval.
+5. Previous events are selected **manually** (same instrument, same type, strictly earlier, ≤ 3). Automatic analog search — NO GO.
+6. Displayed metrics: change at session 0 and at the end of the window, trajectory. No "impact", "abnormal", p-values.
 
-## Альтернативы
-- Elapsed-time ось (workspace §9.2) — честна без календаря, но для дневного earnings-сравнения хуже отвечает на вопрос «что было на следующей сессии» и противоречит ТЗ §8.
-- Подсчёт сессий по пришедшим барам — дёшево, но пропуск данных незаметно сдвигает k.
-- Минутное выравнивание — требует подтверждённого времени публикации (API-029/064), вне v0.1.
+## Alternatives
+- Elapsed-time axis (workspace §9.2) — honest without a calendar, but for daily earnings comparison it answers "what happened in the next session" worse and contradicts spec §8.
+- Counting sessions by arrived bars — cheap, but a data gap silently shifts k.
+- Minute-level alignment — requires a confirmed publication time (API-029/064), out of scope for v0.1.
 
-## Цена
-Нужен календарь на весь диапазон сравниваемых событий (в fixture — заранее; для провайдера — статическая таблица или отдельный доступ).
+## Cost
+A calendar is needed for the whole range of compared events (v0.1: a static exchange table; in tests — the explicit golden calendar; later — provider access).
 
-## Критерий провала
-Любой GV-EV-* падает, или прогон тестов с другой системной TZ меняет результат.
+## Failure criterion
+Any GV-EV-* fails, or running the tests with a different system TZ changes the result.

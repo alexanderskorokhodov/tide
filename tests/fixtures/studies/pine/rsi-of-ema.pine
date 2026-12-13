@@ -1,0 +1,3 @@
+//@version=6
+indicator("RSI of EMA")
+plot(ta.rsi(ta.ema(close, 10), 14))

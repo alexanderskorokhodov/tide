@@ -3,12 +3,15 @@
  * data, keys or runtime handles. `parseSnapshot` validates untrusted input (storage may be
  * corrupted, from an older schema, or edited) and returns null instead of throwing.
  */
-import type { ChartType, Interval } from './types';
-import { INTERVALS } from './types';
-import type { AnchorSpec } from './normalize';
+import type { ChartType, EventType, Interval } from './shared';
+import { EVENT_TYPES, INTERVALS } from './shared';
+import type { AnchorSpec } from './research';
 
 export const SNAPSHOT_SCHEMA = 'tide-context';
 export const SNAPSHOT_VERSION = 1;
+
+/** Cheap event types (a few API credits each) are on by default. */
+export const DEFAULT_SNAPSHOT_EVENT_TYPES: readonly EventType[] = ['earnings', 'dividend', 'split', 'press'];
 
 export type ViewportSnapshot =
   /** Follow the live edge, showing about `bars` bars. */
@@ -37,6 +40,8 @@ export interface TideSnapshot {
     compareIds: string[];
     window: { pre: number; post: number };
     panelOpen: boolean;
+    /** Event types shown (and loaded). Expensive ones are off until switched on. */
+    types: EventType[];
   };
   panels: { volume: boolean; overview: boolean };
   /** Last data context the user saw (as-of), for an honest "data from" label on restore. */
@@ -56,7 +61,7 @@ export function defaultSnapshot(symbol: string, interval: Interval = '1day'): Ti
     anchor: null,
     comparison: null,
     scale: 'percent',
-    events: { enabled: false, openEventId: null, compareIds: [], window: { pre: -1, post: 3 }, panelOpen: false },
+    events: { enabled: false, openEventId: null, compareIds: [], window: { pre: -1, post: 3 }, panelOpen: false, types: [...DEFAULT_SNAPSHOT_EVENT_TYPES] },
     panels: { volume: true, overview: true },
     dataAsOf: null,
   };
@@ -107,6 +112,8 @@ export function parseSnapshot(input: unknown): TideSnapshot | null {
       };
     }
     d.events.panelOpen = e.panelOpen === true;
+    // absent in older snapshots → defaults; unknown values dropped
+    if (Array.isArray(e.types)) d.events.types = EVENT_TYPES.filter((t) => (e.types as unknown[]).includes(t));
   }
   if (isObj(input.panels)) {
     d.panels.volume = input.panels.volume !== false;

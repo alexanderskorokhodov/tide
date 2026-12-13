@@ -1,0 +1,4 @@
+//@version=6
+indicator("Lib", overlay=true)
+import someone/somelib/1 as lib
+plot(ta.sma(close, 5))

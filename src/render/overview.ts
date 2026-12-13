@@ -2,7 +2,7 @@
  * Overview & Detail navigator: the whole loaded history as a thin line with the current
  * detail window outlined. Drawn only when data or viewport changes.
  */
-import type { Bar } from '../core/types';
+import type { Bar } from '../core/shared';
 import { setupCanvas } from './chartRenderer';
 import type { ThemeColors } from './theme';
 

@@ -1,0 +1,4 @@
+//@version=6
+indicator("Alerting", overlay=true)
+plot(ta.sma(close, 5))
+alertcondition(close > 1, "x", "y")

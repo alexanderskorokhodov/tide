@@ -1,0 +1,5 @@
+//@version=6
+indicator("Wrapped", overlay=true)
+plot(ta.sma(close,
+     200),
+     color=color.rgb(10, 20, 30, 50))

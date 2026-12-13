@@ -1,0 +1,16 @@
+{
+  "$comment": "ES-only project for the portable core (domain + render-model): no DOM, no Node types. See docs/architecture/04-dependency-rules.md \u00a74.",
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": [
+      "ES2022"
+    ],
+    "types": [],
+    "noEmit": true
+  },
+  "include": [
+    "src/core/**/*.ts",
+    "src/view/**/*.ts",
+    "src/domain/**/*.ts"
+  ]
+}

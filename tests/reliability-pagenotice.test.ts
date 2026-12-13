@@ -1,0 +1,25 @@
+import { it, expect } from 'vitest';
+import { installFakeDom } from './reliability-fakedom';
+import { StubSource, resp, minuteBars, settle } from './reliability-stub';
+import { DataError } from '../src/data/source';
+installFakeDom();
+const { TideChart } = await import('../src/sdk/tide');
+it('page-failure notice of old symbol survives switch', async () => {
+  const src = new StubSource();
+  const c = new TideChart(document.body as unknown as HTMLElement, { dataSource: src, symbol: 'AAA', interval: '1min', persistence: false } as never);
+  const p = c as any;
+  await settle();
+  src.hist[0].resolve(resp(minuteBars(400, src.clock - 60_000)));
+  await settle();
+  void p.loadMore(p.gen); await settle();
+  src.pendingFor('AAA')[0].reject(new DataError('network', 'No connection')); await settle();
+  await new Promise((r) => setTimeout(r, 800));
+  void p.loadMore(p.gen); await settle();
+  src.pendingFor('AAA').forEach((h) => h.reject(new DataError('network', 'No connection'))); await settle();
+  console.log('before switch notices', p.notices.map((n: any) => n.id));
+  c.setSeries('BBB'); await settle();
+  src.pendingFor('BBB')[0].resolve(resp(minuteBars(400, src.clock - 60_000))); await settle();
+  console.log('after switch to BBB (loaded fine) notices', p.notices.map((n: any) => `${n.id}: ${n.text}`));
+  expect(p.notices.some((n: any) => n.id === 'page')).toBe(false);
+  c.destroy();
+});

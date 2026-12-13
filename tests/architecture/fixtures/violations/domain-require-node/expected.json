@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-05",
+  "why": "require('node:fs') in the domain"
+}

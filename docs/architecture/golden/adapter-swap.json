@@ -13,11 +13,11 @@
  },
  "calendarRef": "calendar-xtst-2026q4.json",
  "$comment": "Expected values computed by hand / exact rational arithmetic, independent of the implementation under test. Demo Data only.",
- "$comment2": "Provider-shaped stub mimics the documented Twelve Data /time_series and /earnings response SHAPE (strings, descending order, exchange-local datetime). Values are synthetic.",
+ "$comment2": "Provider-shaped stub mimics the documented Twelve Data /time_series and /earnings response SHAPE (strings, descending order, exchange-local datetime). Values are synthetic test data. Since ADR-0011 there is no product fixture adapter: GV-AD-01 compares the provider-shaped stub path with host manual ingestion (setHistory).",
  "cases": [
   {
    "id": "GV-AD-01",
-   "title": "Fixture adapter and provider-shaped stub yield identical domain bars and identical normalized results",
+   "title": "Provider-shaped stub and host manual ingestion (setHistory) yield identical domain bars and identical normalized results",
    "providerStub": {
     "endpoint": "/time_series",
     "response": {
@@ -59,7 +59,17 @@
      "status": "ok"
     }
    },
-   "fixture": {
+   "expect": {
+    "domainBarsEqual": true,
+    "ascending": true,
+    "keyKind": "dated",
+    "normalizedFromAnchor20261207": {
+     "2026-12-08": 10,
+     "2026-12-09": -1
+    },
+    "domainFilesChanged": 0
+   },
+   "manualIngestion": {
     "bars": [
      {
       "key": {
@@ -98,16 +108,6 @@
       "finality": "final"
      }
     ]
-   },
-   "expect": {
-    "domainBarsEqual": true,
-    "ascending": true,
-    "keyKind": "dated",
-    "normalizedFromAnchor20261207": {
-     "2026-12-08": 10,
-     "2026-12-09": -1
-    },
-    "domainFilesChanged": 0
    }
   },
   {

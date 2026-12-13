@@ -3,16 +3,14 @@
  * each event's own session −1 close. Series are distinguished by dash pattern and marker
  * shape as well as colour. Also the compact sparkline used in the event card preview.
  */
-import type { TrajectoryPoint } from '../core/events';
-import { PriceScale, decimalsFor } from '../core/priceScale';
+import { createYAxis, tickDecimals, type EventPoint, type Formatters } from '../view/model';
 import { drawMarker, roundRect, setupCanvas, type SeriesLine } from './chartRenderer';
 import type { ThemeColors } from './theme';
-import type { Formatters } from './format';
 
 export interface EventSeries {
   id: string;
   label: string;
-  points: TrajectoryPoint[];
+  points: EventPoint[];
   color: string;
   dash: number[];
   marker: SeriesLine['marker'];
@@ -51,6 +49,8 @@ export function drawEventChart(
   pre: number,
   post: number,
   hoverK: number | null,
+  /** Localized hover label for session k (ADR-0016); English when absent. */
+  sessionLabel: (k: string) => string = (k) => `session ${k}`,
 ): EventChartGeom {
   const ctx = setupCanvas(canvas, w, h, dpr);
   const g = eventGeom(w, h, pre, post);
@@ -64,12 +64,12 @@ export function drawEventChart(
       min = Math.min(min, p.pct);
       max = Math.max(max, p.pct);
     }
-  const ps = new PriceScale();
+  const ps = createYAxis();
   ps.top = g.top;
   ps.height = g.bottom - g.top;
   ps.setRange({ min, max }, 0.1);
   const ticks = ps.ticks(32);
-  const dec = decimalsFor(ticks.length > 1 ? ticks[1] - ticks[0] : 1);
+  const dec = tickDecimals(ticks.length > 1 ? ticks[1] - ticks[0] : 1);
   // grid
   ctx.strokeStyle = T.grid;
   ctx.lineWidth = 1;
@@ -153,7 +153,7 @@ export function drawEventChart(
     ctx.lineTo(x, g.bottom);
     ctx.stroke();
     ctx.setLineDash([]);
-    const label = `сессия ${hoverK > 0 ? '+' : ''}${hoverK}`;
+    const label = sessionLabel(`${hoverK > 0 ? '+' : ''}${hoverK}`);
     const tw = ctx.measureText(label).width + 10;
     ctx.fillStyle = T.text;
     roundRect(ctx, Math.min(Math.max(g.left, x - tw / 2), g.right - tw), g.bottom + 2, tw, 20, 3);
@@ -172,7 +172,7 @@ export function drawSparkline(
   h: number,
   dpr: number,
   T: ThemeColors,
-  points: TrajectoryPoint[],
+  points: EventPoint[],
 ): void {
   const ctx = setupCanvas(canvas, w, h, dpr);
   const vals = points.filter((p) => p.pct !== null).map((p) => p.pct as number);

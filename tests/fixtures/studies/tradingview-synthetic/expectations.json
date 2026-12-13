@@ -1,0 +1,9 @@
+{
+  "$comment": "Expectations for synthetic Advanced Charts option fixtures (language-neutral).",
+  "cases": [
+    { "file": "exact-dark.json", "status": "complete", "check": { "theme.mode": "dark", "theme.colors.background": "#0b0f17", "theme.colors.grid": "#1c2230", "theme.grid.horizontal.style": "dashed", "theme.grid.vertical.style": "dotted", "theme.grid.vertical.visible": false, "theme.colors.text": "#c9d1e0", "theme.colors.candleUp": "#22ab94", "chart.type": "candles", "chart.candleStyle.showBorders": false, "priceScale.mode": "log" } },
+    { "file": "lossy-light.json", "status": "partial", "check": { "theme.mode": "light", "theme.colors.background": "#fafafa", "theme.colors.grid": "#eeeeee", "chart.type": "candles", "priceScale.mode": "percent" }, "unsupported": ["paneProperties.backgroundGradientEndColor", "paneProperties.vertGridProperties.color", "paneProperties.crossHairProperties.width", "scalesProperties.fontSize", "scalesProperties.lineColor", "mainSeriesProperties.priceAxisProperties.isInverted", "symbolWatermarkProperties.color", "studies_overrides.volume.volume.color.0", "studies_overrides.moving average.length", "disabled_features"], "approximate": ["paneProperties.backgroundType", "mainSeriesProperties.style", "mainSeriesProperties.priceAxisProperties.percentage"] },
+    { "file": "heikin-ashi.json", "status": "partial", "check": { "chart.type": "candles" }, "unsupported": ["mainSeriesProperties.style"] },
+    { "file": "hostile.json", "status": "rejected", "errors": ["FORBIDDEN_KEY", "WRONG_TYPE"] }
+  ]
+}

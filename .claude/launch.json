@@ -4,9 +4,82 @@
     {
       "name": "tide-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev"],
+      "runtimeArgs": [
+        "run",
+        "dev"
+      ],
       "port": 5173,
       "url": "http://127.0.0.1:5173"
+    },
+    {
+      "name": "tide-signals",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5176",
+        "--strictPort"
+      ],
+      "port": 5176,
+      "url": "http://127.0.0.1:5176"
+    },
+    {
+      "name": "tide-loading",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5177",
+        "--strictPort"
+      ],
+      "port": 5177,
+      "url": "http://127.0.0.1:5177"
+    },
+    {
+      "name": "tide-studies",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5181",
+        "--strictPort"
+      ],
+      "port": 5181,
+      "url": "http://127.0.0.1:5181"
+    },
+    {
+      "name": "tide-i18n",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5183",
+        "--strictPort"
+      ],
+      "port": 5183,
+      "url": "http://127.0.0.1:5183"
+    },
+    {
+      "name": "tide-snap-search",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "5189",
+        "--strictPort"
+      ],
+      "port": 5189,
+      "url": "http://127.0.0.1:5189"
     }
   ]
 }

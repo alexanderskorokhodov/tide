@@ -1,22 +1,22 @@
-# ADR-0002 · Ports & Adapters, SDK как composition root, ACL для провайдера
+# ADR-0002 · Ports & Adapters, SDK as composition root, ACL for the provider
 
-- Статус: **Proposed** · 2026-12-13
-- Требование: ТЗ §11, §12, §12.1, §13; контракт §2, §7, §15.3; API-010 (ключ только на сервере)
+- Status: **Proposed** · 2026-12-13 · items 2 and 4 amended by [ADR-0011](0011-remove-fixture-mode.md) (Fixture Mode removed)
+- Requirement: spec §11, §12, §12.1, §13; contract §2, §7, §15.3; API-010 (key on the server only)
 
-## Решение
-1. Порты (`HistoryPort`, `StreamPort`, `EventsPort`, `CalendarPort`, `ClockPort`, `SchedulerPort`, `StoragePort`, `DiagnosticsPort`) объявлены в `application/ports` и типизированы доменными VO.
-2. Адаптеры: `adapters/fixtures` (Demo Data, детерминированный, с управлением replay/pause/ошибками), `adapters/http-client` (browser ACL: wire → domain), `adapters/browser` (Canvas, pointer/keyboard/touch, ResizeObserver, localStorage, RAF).
-3. `server/` (Node, только `127.0.0.1`) — ACL Twelve Data → `contracts/wire` v1. Ключ читается из env процесса сервера, не логируется, не попадает в ответы и бандл.
-4. `src/sdk/index.ts` — единственное место, где собираются конкретные адаптеры (composition root) и единственный browser entry вместе с `sdk/fixtures.ts`, `sdk/diagnostics.ts`. Playground — host, использует только их.
-5. Для одной серии один владелец ingestion: `auto` (data source) или `manual` (`setHistory`/`pushLiveUpdate`); переключение — явная команда.
+## Decision
+1. Ports (`HistoryPort`, `StreamPort`, `EventsPort`, `CalendarPort`, `ClockPort`, `SchedulerPort`, `StoragePort`, `DiagnosticsPort`) are declared in `application/ports` and typed with domain VOs.
+2. Adapters: `adapters/http-client` (browser ACL: wire → domain; Twelve Data via the local server is the only product data source, ADR-0011), `adapters/fixtures` (in-memory test doubles only, never a product mode), `adapters/browser` (Canvas, pointer/keyboard/touch, ResizeObserver, localStorage, RAF).
+3. `server/` (Node, `127.0.0.1` only) — ACL Twelve Data → `contracts/wire` v1. The key is read from the server process env, is not logged, and does not end up in responses or the bundle.
+4. `src/sdk/index.ts` is the only place where concrete adapters are assembled (composition root) and the only browser entry, together with `sdk/diagnostics.ts`. Playground is a host and uses only these.
+5. A single series has a single ingestion owner: `auto` (data source) or `manual` (`setHistory`/`pushLiveUpdate`); switching is an explicit command.
 
-## Альтернативы
-- Fixture как «режим» внутри домена (`if (source==='fixture')`) — отвергнуто: доменная логика зависит от источника.
-- Прямой WS к Twelve Data из браузера с ключом — допустим только как BYOK-эксперимент (контракт §3), в v0.1 не используется: ключ стал бы доступен странице.
-- Отдельная библиотека DI-контейнера — не нужна, ручная сборка в `createTide`.
+## Alternatives
+- Fixture as a "mode" inside the domain (`if (source==='fixture')`) — rejected: domain logic would depend on the source.
+- Direct WS to Twelve Data from the browser with the key — acceptable only as a BYOK experiment (contract §3), not used in v0.1: the key would become accessible to the page.
+- A separate DI container library — not needed, manual assembly in `createTide`.
 
-## Цена
-Два ACL (server, browser) и wire-контракт; дублирование валидации на входе в домен — сознательно (граница доверия).
+## Cost
+Two ACLs (server, browser) and a wire contract; duplicated validation at the domain entry — deliberate (trust boundary).
 
-## Критерий провала
-GV-AD-01 показывает, что замена fixture → provider-shaped stub требует правки хотя бы одного файла `src/domain/**`; или бандл браузера содержит код `server/`.
+## Failure criterion
+GV-AD-01 shows that switching between a provider-shaped stub and manual host ingestion (`setHistory`/`pushLiveUpdate`) requires editing at least one file in `src/domain/**`; or the browser bundle contains `server/` code.

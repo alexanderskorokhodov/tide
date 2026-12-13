@@ -2,11 +2,15 @@
  * Interval math: bucketing instants into bars, bar close instants, expected bars and
  * explicit gap detection. All session boundaries come from a supplied SessionCalendar.
  */
-import type { Bar, GapRecord, Interval } from './types';
-import { DAY, MINUTE, HOUR, localDateKey, weekday } from './time';
+import type { Bar, GapRecord, Interval } from './shared';
+import { DAY, MINUTE, HOUR, localDateKey, weekday } from './shared';
 import type { SessionCalendar } from './calendar';
 
 export const INTRADAY_STEP: Record<string, number> = {
+  // receipt intervals (ADR-0015): step of the RECEIPT-time bucket, see receiptBars.ts
+  '1s': 1_000,
+  '5s': 5_000,
+  '15s': 15_000,
   '1min': MINUTE,
   '5min': 5 * MINUTE,
   '15min': 15 * MINUTE,
@@ -18,10 +22,13 @@ export function isIntraday(i: Interval): boolean {
 }
 
 export const INTERVAL_LABEL: Record<Interval, string> = {
+  '1s': '1s',
+  '5s': '5s',
+  '15s': '15s',
   '1min': '1m',
   '5min': '5m',
   '15min': '15m',
-  '1h': '1H',
+  '1h': '1h',
   '1day': '1D',
   '1week': '1W',
 };
@@ -35,7 +42,7 @@ function mondayOf(dayKey: number): number {
  * (the prototype shows regular-session data only).
  */
 export function bucketOf(instant: number, interval: Interval, cal: SessionCalendar): number | null {
-  const day = localDateKey(instant, cal.timezone);
+  const day = localDateKey(instant, cal.zone);
   if (!cal.isTradingDay(day)) return null;
   const open = cal.sessionOpen(day);
   const close = cal.sessionClose(day);
@@ -48,13 +55,13 @@ export function bucketOf(instant: number, interval: Interval, cal: SessionCalend
 
 /** Trading date of a bar key. */
 export function barDay(barT: number, interval: Interval, cal: SessionCalendar): number {
-  return isIntraday(interval) ? localDateKey(barT, cal.timezone) : barT;
+  return isIntraday(interval) ? localDateKey(barT, cal.zone) : barT;
 }
 
 /** The instant at which a bar's close price is observed. */
 export function closeInstant(barT: number, interval: Interval, cal: SessionCalendar): number {
   if (isIntraday(interval)) {
-    const day = localDateKey(barT, cal.timezone);
+    const day = localDateKey(barT, cal.zone);
     return Math.min(barT + INTRADAY_STEP[interval], cal.sessionClose(day));
   }
   if (interval === '1day') return cal.sessionClose(barT);
@@ -76,7 +83,7 @@ export function nextBucket(barT: number, interval: Interval, cal: SessionCalenda
     return k;
   }
   const step = INTRADAY_STEP[interval];
-  const day = localDateKey(barT, cal.timezone);
+  const day = localDateKey(barT, cal.zone);
   const n = barT + step;
   if (n < cal.sessionClose(day)) return n;
   return cal.sessionOpen(cal.nextTradingDay(day));
@@ -134,6 +141,12 @@ export function aggregate(bars: readonly Bar[], from: Interval, interval: Interv
 /** Bars per regular session for an intraday interval (approximate, for span conversion). */
 export function barsPerSession(interval: Interval): number {
   switch (interval) {
+    case '1s':
+      return 390 * 60;
+    case '5s':
+      return 390 * 12;
+    case '15s':
+      return 390 * 4;
     case '1min':
       return 390;
     case '5min':

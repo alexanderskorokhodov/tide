@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-01",
+  "why": "export { … } from an adapter inside the domain"
+}

@@ -1,0 +1,3 @@
+//@version=6
+indicator("Volume MA")
+plot(ta.sma(volume, 20))

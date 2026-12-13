@@ -1,0 +1,14 @@
+# Render Blueprint: one public HTTPS URL (https://<name>.onrender.com), TLS terminated by Render.
+# The Twelve Data key is a dashboard secret (sync: false) — never committed.
+services:
+  - type: web
+    name: tide
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    autoDeploy: false
+    envVars:
+      - key: TWELVE_DATA_API_KEY
+        sync: false

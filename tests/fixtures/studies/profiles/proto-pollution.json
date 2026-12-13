@@ -1,0 +1,1 @@
+{ "format": "tide.chart-profile", "schemaVersion": 2, "theme": { "mode": "dark", "colors": { "__proto__": { "polluted": "yes" } } }, "constructor": { "prototype": { "polluted": "yes" } } }

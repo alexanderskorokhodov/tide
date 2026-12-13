@@ -1,0 +1,3 @@
+//@version=6
+indicator("WMA", overlay=true)
+plot(ta.wma(close, 10))

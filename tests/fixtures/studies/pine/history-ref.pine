@@ -1,0 +1,3 @@
+//@version=6
+indicator("Lagged", overlay=true)
+plot(ta.sma(close[1], 10))

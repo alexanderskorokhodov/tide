@@ -4,40 +4,73 @@
  * reconciliation with generation guards), the Canvas renderer, interaction and persistence.
  * Integrators never see this class: they get the `Tide` facade from createTide().
  */
-import type { Bar, ChartType, Instrument, Interval, MarketEvent, PriceObservation, TransportState, DataState, GapRecord } from '../core/types';
+import type { Bar, ChartType, EventType, Instrument, Interval, MarketEvent, PriceObservation, TransportState, DataState, GapRecord } from '../core/types';
+import { EVENT_TYPES } from '../core/types';
 import { INTERVALS } from '../core/types';
-import { SessionCalendar, type CalendarSpec } from '../core/calendar';
+import { SessionCalendar, extendWithHistory, type CalendarSpec } from '../core/calendar';
 import { SeriesStore, indexAtOrBefore, indexOfTime, lowerBound } from '../core/series';
+import { createSeriesStore } from '../core/receiptBars';
+import { gapsFor, isReceiptInterval, liveOnlyHistory, receiptDiagnostics } from './secondBars';
 import { TimeScale } from '../core/timeScale';
-import { PriceScale } from '../core/priceScale';
-import { INTERVAL_LABEL, barDay, findGaps, isIntraday, barsPerSession, closeInstant } from '../core/timeframes';
-import { commonBase, makeAnchor, pctChange, resolveAnchor, spreadPP, valueAt, type AnchorSpec } from '../core/normalize';
-import { alignEvent, eventTrajectory, previousEvents, reactionSummary, type Trajectory } from '../core/events';
+import { PriceScale, panPriceRange, zoomPriceRange, type ManualPriceRange } from '../core/priceScale';
+import { DEFAULT_STALE_AFTER_MS, presentMarketDataStatus, sameStatus, type MarketDataStatusView } from '../view/dataStatus';
+import { DiagnosticsPanel } from './diagnosticsPanel';
+import { INTERVAL_LABEL, barDay, bucketOf, isIntraday, barsPerSession, closeInstant } from '../core/timeframes';
+import { resolveBarAt, resolveRange } from '../core/dataPresence';
+import { commonBase, lastClosedBar, makeAnchor, pctChange, resolveAnchor, spreadPP, valueAt, type AnchorSpec } from '../core/normalize';
+import { alignEvent, epsSurprise, eventTrajectory, previousEvents, type Trajectory } from '../core/events';
+import { ENGINE_DEFAULTS, eventMetrics, matchSimilar, matchStatement, type MetricsResult } from '../core/eventEngine';
 import { defaultSnapshot, parseSnapshot, type TideSnapshot, type ViewportSnapshot } from '../core/snapshot';
 import { dateKey, isoDate, localDateKey } from '../core/time';
-import { DataError, type DataSource, type HistoryResponse, type StreamMessage } from '../data/source';
+import { DataError, type DataSource, type EventsResponse, type InstrumentMatch, type HistoryRequest, type HistoryResponse, type StreamMessage } from '../data/source';
 import { SnapshotStore } from '../persistence/store';
+import { safeLocalStorage } from '../persistence/browserStorage';
 import { ResourceTracker } from './resources';
+import { SymbolSearch } from './components/symbolSearch';
+import { EventCard, type EventCardModel } from './components/eventCard';
+import { EventComparePanel, type EventCompareModel } from './components/eventCompare';
+import { buildEventsMenu } from './components/eventsMenu';
 import { readTheme, type ThemeColors } from '../render/theme';
-import { makeFormatters, type Formatters } from '../render/format';
+import { makeFormatters } from './format';
+import { createI18n, type I18n, type Translate } from './i18n';
+import { browserLanguages } from '../platform/locale';
+import { TYPE_LETTER, describeEvent, describeSimilar, explainMetrics, type EventStory } from './eventStory';
+import type { Formatters } from '../view/model';
+import { ianaZone } from '../platform/zone';
 import {
   autoscale,
   computeLayout,
-  drawChart,
-  drawCrosshair,
-  setupCanvas,
+  priceAxisWidth,
   type ChartFrame,
   type EventMark,
   type GapMark,
   type Layout,
   type SeriesLine,
 } from '../render/chartRenderer';
-import { drawEventChart, drawSparkline, eventGeom, type EventSeries } from '../render/eventChart';
+import { Canvas2DChartRenderer, type Canvas2DFrame } from '../render/canvas2dRenderer';
+import { continuousWith } from '../application/runtime/historyCache';
+import { historyRuntimeFor, type HistoryRuntime } from './dataRuntime';
+import { LoadTimer } from './loadTiming';
+import { buildAnalytics, type TideAnalytics } from './analytics';
+import { SignalRuntime, type SignalsState } from './signals';
+import { StudiesPanel } from './studiesPanel';
+import type { SetRulesResult } from '../core/signals';
+import { DurationRing, LAYERS, LayerInvalidator, geometryKey, type InvalidationCause, type LayerId } from '../view/renderer';
+import { drawSparkline, type EventSeries } from '../render/eventChart';
 import { drawOverview, type OverviewGeom } from '../render/overview';
 import { attachGestures } from '../interaction/gestures';
 import { h, add, clear, setText, isEditable } from '../ui/dom';
-import type { DataStatus, TideDiagnostics, TideEventMap, TideEventName, TideOptions } from './types';
+import type { DataPresenceReason, DataStatus, TideDiagnostics, TideEventMap, TideEventName, TideOptions } from './types';
 
+
+/** A session calendar with zone rules from the platform adapter (composition root wiring). */
+/** Which event a shared marker shows first. */
+const TYPE_PRIORITY: readonly EventType[] = ['earnings', 'split', 'dividend', 'analyst', 'filing', 'insider', 'press'];
+
+/** Benchmark for market-adjusted event reactions. */
+const BENCHMARK = 'SPY';
+
+const calendarOf = (spec: CalendarSpec): SessionCalendar => new SessionCalendar(spec, ianaZone(spec.timezone));
 const UTC_24x7: CalendarSpec = {
   id: 'UTC-24x7',
   timezone: 'UTC',
@@ -50,6 +83,8 @@ const UTC_24x7: CalendarSpec = {
 };
 
 const PAGE = 400;
+/** Fade-in duration of a just-loaded history page (ms). */
+const FADE_MS = 260;
 const SERIES_STYLE: { dash: number[]; marker: SeriesLine['marker'] }[] = [
   { dash: [], marker: 'circle' },
   { dash: [7, 4], marker: 'square' },
@@ -65,6 +100,8 @@ interface Notice {
   text: string;
   tone: 'info' | 'warn' | 'error';
   actions?: { label: string; run: () => void }[];
+  /** Transient: dismissed after this long (only if the same text is still shown). */
+  ttlMs?: number;
 }
 
 interface Crosshair {
@@ -79,6 +116,10 @@ interface AnchorState {
   bases: number[];
   shifted: boolean;
   detail?: string;
+  /** Per series ([0] = primary): bar key of an as-of base (market closed at the base instant), else null. */
+  asOf?: (number | null)[];
+  /** Symbols `bases`/`asOf` belong to ([0] = primary); a comparison still loading is not among them. */
+  symbols?: string[];
 }
 
 export class TideChart {
@@ -86,9 +127,24 @@ export class TideChart {
   private readonly opts: TideOptions;
   private readonly res = new ResourceTracker();
   private readonly source: DataSource | null;
+  /** Bounded history cache + coalescing loader shared by every instance on the same source. */
+  private readonly runtime: HistoryRuntime | null;
+  /** Aborted when the context generation changes (symbol / interval / restore / destroy). */
+  private genAbort = new AbortController();
   private readonly store: SnapshotStore | null;
   private readonly listeners = new Map<TideEventName, Set<(p: never) => void>>();
   private destroyed = false;
+  /** Signal Engine glue (ADR-0013): fed from handlePrice, drawn on the indicators layer. */
+  private readonly signals = new SignalRuntime((o) => {
+    this.emit('signal', o);
+    if (o.symbol === this.symbol) {
+      this.inv.mark('annotations');
+      this.schedule();
+    }
+  });
+
+  /** Indicators & appearance profile (Tide Extensions): settings UI, computations, persisted look. */
+  private readonly studiesUi: StudiesPanel;
 
   // ---- research context (serializable)
   private symbol: string;
@@ -102,6 +158,7 @@ export class TideChart {
   private ecIds: string[] = [];
   private ecWindow = { pre: -1, post: 3 };
   private ecOpen = false;
+  private eventTypes: EventType[] = ['earnings', 'dividend', 'split', 'press'];
   private panels = { volume: true, overview: true };
   private revision = 0;
 
@@ -113,6 +170,23 @@ export class TideChart {
   private events: MarketEvent[] = [];
   private hostEvents: MarketEvent[] | null = null;
   private eventDaily: SeriesStore | null = null;
+  /** Daily benchmark for market-adjusted reactions (SPY), null when not applicable. */
+  private benchDaily: SeriesStore | null = null;
+  private benchSymbol: string | null = null;
+  private eventIssues: EventsResponse['issues'] = [];
+  private eventContext: EventsResponse['context'] = {};
+  private metricsCache = new Map<string, MetricsResult>();
+  /** Calendar for event alignment: the source calendar, extended back with sessions seen in daily history. */
+  private eventCalendar: SessionCalendar | null = null;
+  /** Session calendars of compared symbols (closed-market as-of base), keyed by symbol + calendar id. */
+  private readonly cmpCalendars = new Map<string, SessionCalendar>();
+  /** The stream broke (offline / retrying) and has not been open since. */
+  private netBroken = false;
+  /** Last closed-market base explanation shown (not repeated on every data change). */
+  private lastClosedNote: string | null = null;
+  /** Last time the chart showed another time than asked for, and why (ADR-0018). */
+  private lastPresence: TideEventMap['dataPresence'] | null = null;
+  private metricsKey = '';
   private gaps: GapRecord[] = [];
   private repaired: { from: number; to: number; count: number }[] = [];
   private anchorState: AnchorState | null = null;
@@ -120,6 +194,9 @@ export class TideChart {
   private eventsGen = 0;
   private liveOffs: (() => void)[] = [];
   private loadingMore = false;
+  /** Automatic reloads after a quota wait (rate_limit), reset by a successful load. */
+  private quotaRetries = 0;
+  private quotaRetryTimer = -1;
   private loadMoreBlockedUntil = 0;
   private reconcileFrom: number | null = null;
   private reconcileTimer = -1;
@@ -130,6 +207,16 @@ export class TideChart {
   private market: 'open' | 'closed' | 'unknown' = 'unknown';
   private asOf: number | null = null;
   private lastUpdateAt: number | null = null;
+  /** Wall clock of the latest stream (re)open: silence for Live → Delayed is measured from it too. */
+  private streamOpenedAt: number | null = null;
+  /** Last semantic status rendered/emitted (presentation projection, ADR-0017). */
+  private statusView: MarketDataStatusView | null = null;
+  /** Developer Diagnostics Mode panel (`diagnostics: true`), else null. */
+  private diagPanel: DiagnosticsPanel | null = null;
+  /** Manual price range from the price axis (drag / wheel); null = autoscale. */
+  private manualPrice: ManualPriceRange = null;
+  /** Series/mode the manual range belongs to: any change of units returns to autoscale. */
+  private manualPriceKey = '';
   private reconciledUntil: number | null = null;
   private errors: { at: number; kind: string; message: string }[] = [];
   private readyEmitted = false;
@@ -142,17 +229,36 @@ export class TideChart {
   private pickingAnchor = false;
   private viewHistory: { interval: Interval; vp: ViewportSnapshot }[] = [];
   private notices: Notice[] = [];
-  private ecHoverK: number | null = 0;
   private width = 0;
   private height = 0;
   private dpr = 1;
   private layout: Layout = computeLayout(0, 0, true, false);
   private theme!: ThemeColors;
   private fmt: Formatters;
+  /** UI language + formatting locale (ADR-0016), fixed for the instance's lifetime. */
+  private readonly i18n: I18n;
+  private readonly t: Translate;
   private renders = 0;
   private overlayRenders = 0;
-  private dirtyBase = false;
-  private dirtyOverlay = false;
+  /** TTFS/TTFF instrumentation (ADR-0012): `tide:*` User Timing marks + diagnostics().timing. */
+  private readonly loadTimer = new LoadTimer(this.id);
+  /** Comparisons of the current generation whose first page has not been merged yet (ADR-0012 S3). */
+  private pendingCompare = new Set<string>();
+  /** Per-layer invalidation (Renderer Contract); nothing pending = no frame is scheduled. */
+  private readonly inv = new LayerInvalidator();
+  private renderer!: Canvas2DChartRenderer;
+  private lastGeometry = '';
+  private readonly layerTiming = Object.fromEntries(LAYERS.map((l) => [l, new DurationRing()])) as Record<LayerId, DurationRing>;
+  private readonly frameTiming = new DurationRing();
+  private partialFrames = 0;
+  /** Legacy flag: "plot content changed" → all chart layers. Prefer `inv.mark(cause)`. */
+  private set dirtyBase(v: boolean) {
+    if (v) this.inv.mark('data');
+  }
+  /** Legacy flag: "pointer/crosshair changed" → crosshair layer only. */
+  private set dirtyOverlay(v: boolean) {
+    if (v) this.inv.mark('pointer');
+  }
   private dirtyUi = false;
   private frameId = -1;
   private saveTimer = -1;
@@ -162,17 +268,32 @@ export class TideChart {
   // ---- DOM
   private readonly root: HTMLElement;
   private readonly el: Record<string, HTMLElement> = {};
+  /** Instrument search (only when the source can search). */
+  private searchUi: SymbolSearch | null = null;
+  /** Fade-in of a just-prepended history page: bars older than `beforeT`, since `start` (ms). */
+  private fade: { beforeT: number; start: number } | null = null;
+  /** Consecutive failed history pages (the first one is retried silently). */
+  private pageFailures = 0;
+  /** Events of the current symbol are being fetched (the menu says so instead of showing counts). */
+  private eventsLoading = false;
+  /** Layer surfaces, bottom → top: series, indicators, scales, crosshair (`overlay` also takes input). */
   private readonly base: HTMLCanvasElement;
+  private readonly indicatorsCanvas: HTMLCanvasElement;
+  private readonly scalesCanvas: HTMLCanvasElement;
   private readonly overlay: HTMLCanvasElement;
   private readonly ovCanvas: HTMLCanvasElement;
-  private readonly ecCanvas: HTMLCanvasElement;
-  private sparkCanvas: HTMLCanvasElement | null = null;
+  /** Widget components (src/sdk/components): event card and historical-reactions panel. */
+  private card!: EventCard;
+  private ecPanel!: EventComparePanel;
 
   constructor(container: HTMLElement, opts: TideOptions) {
     this.opts = opts;
     this.source = opts.dataSource ?? null;
-    this.store = opts.persistence ? new SnapshotStore(opts.persistence.key, opts.persistence.storage) : null;
-    this.fmt = makeFormatters(opts.locale ?? 'ru-RU', 'UTC');
+    this.runtime = this.source && opts.historyCache !== false ? historyRuntimeFor(this.source, opts.historyCache ?? {}) : null;
+    this.store = opts.persistence ? new SnapshotStore(opts.persistence.key, opts.persistence.storage ?? safeLocalStorage(), () => Date.now()) : null;
+    this.i18n = createI18n({ locale: opts.locale, messages: opts.messages, browserLanguages: browserLanguages() });
+    this.t = this.i18n.t;
+    this.fmt = makeFormatters(this.i18n.formatLocale, 'UTC', this.t);
 
     // ---- restore order: host-forced context > restored compatible state > defaults
     const initialSymbol = opts.symbol ?? opts.instruments?.[0]?.symbol ?? 'AAPL';
@@ -193,26 +314,56 @@ export class TideChart {
     this.symbol = snap.symbol;
     this.interval = snap.interval;
     this.applySnapshotFields(snap);
-    this.cal = new SessionCalendar(this.source ? this.source.calendar(this.symbol) : (opts.calendar ?? UTC_24x7));
-    this.fmt = makeFormatters(opts.locale ?? 'ru-RU', this.cal.timezone);
-    this.primary = new SeriesStore(this.symbol, this.interval);
+    this.cal = calendarOf(this.source ? this.source.calendar(this.symbol) : (opts.calendar ?? UTC_24x7));
+    this.fmt = makeFormatters(this.i18n.formatLocale, this.cal.timezone, this.t);
+    this.primary = createSeriesStore(this.symbol, this.interval);
 
     // ---- DOM
     this.root = h('div', { class: 'tide', 'data-theme': opts.theme ?? 'auto' });
-    this.base = h('canvas', { class: 'tide-canvas', 'aria-hidden': 'true' });
-    this.overlay = h('canvas', { class: 'tide-canvas tide-overlay', 'aria-hidden': 'true' });
+    this.base = h('canvas', { class: 'tide-canvas', 'aria-hidden': 'true', 'data-layer': 'series' });
+    this.indicatorsCanvas = h('canvas', { class: 'tide-canvas', 'aria-hidden': 'true', 'data-layer': 'indicators' });
+    this.scalesCanvas = h('canvas', { class: 'tide-canvas', 'aria-hidden': 'true', 'data-layer': 'scales' });
+    this.overlay = h('canvas', { class: 'tide-canvas tide-overlay', 'aria-hidden': 'true', 'data-layer': 'crosshair' });
+    this.renderer = new Canvas2DChartRenderer({ series: this.base, indicators: this.indicatorsCanvas, scales: this.scalesCanvas, crosshair: this.overlay });
     this.ovCanvas = h('canvas', { class: 'tide-ov-canvas', 'aria-hidden': 'true' });
-    this.ecCanvas = h('canvas', { class: 'tide-ec-canvas', 'aria-hidden': 'true' });
     this.buildDom();
     container.append(this.root);
+    this.studiesUi = new StudiesPanel({
+      t: this.t,
+      root: this.root,
+      storage: opts.persistence ? (opts.persistence.storage ?? safeLocalStorage()) : null,
+      storageKey: opts.persistence ? opts.persistence.key : null,
+      chartType: () => (this.chartType === 'line' ? 'line' : 'candles'),
+      setChartType: (t) => this.setChartType(t),
+      setTheme: (m) => this.setTheme(m),
+      refreshTheme: () => this.refreshTheme(),
+      percentMode: () => this.mode() === 'percent',
+      changed: () => {
+        this.inv.mark('data');
+        this.dirtyUi = true;
+        this.schedule();
+      },
+      rerender: () => {
+        if (this.popoverKind === 'studies' || this.popoverKind === 'more') this.renderPopover();
+      },
+    });
+    this.studiesUi.syncColors();
+    this.studiesUi.start();
     this.theme = readTheme(this.root);
     this.dpr = window.devicePixelRatio || 1;
+    // web fonts (Montserrat, Roboto Mono) may arrive after the first frame: canvas text and the
+    // measured axis width must be redrawn with them once they load
+    document.fonts?.ready.then(() => {
+      if (this.root.isConnected) this.refreshTheme();
+    });
 
     this.attachPlatform();
+    // Live → Delayed needs a clock: re-evaluate the status while nothing else happens (ADR-0017)
+    this.res.interval(() => this.tickStatus(), this.diagPanel ? 1000 : 15_000);
     if (restoredNote) {
       const n = restoredNote;
       queueMicrotask(() => this.emit('persistence', n));
-      if (n.status === 'corrupted' || n.status === 'unavailable') this.notify({ id: 'persist', tone: 'warn', text: n.detail ?? 'Состояние не восстановлено.' });
+      if (n.status === 'corrupted' || n.status === 'unavailable') this.notify({ id: 'persist', tone: 'warn', text: this.t(n.status === 'corrupted' ? 'notice.persistCorrupted' : 'notice.persistUnavailable') });
     }
     void this.init(snap.viewport);
   }
@@ -236,6 +387,12 @@ export class TideChart {
       this.ecIds = [];
       this.ecOpen = false;
       this.hostEvents = null;
+      // the previous instrument's events leave with it (markers, menu counts, metrics)
+      this.events = [];
+      this.eventIssues = [];
+      this.eventContext = {};
+      this.metricsCache.clear();
+      this.eventsLoading = this.eventsEnabled;
       this.useCalendarOf(symbol);
       this.emit('instrumentChange', { symbol });
     }
@@ -263,7 +420,7 @@ export class TideChart {
     }
     if (this.source) void this.loadSeries(next);
     else {
-      this.primary = new SeriesStore(this.symbol, interval);
+      this.primary = createSeriesStore(this.symbol, interval);
       this.invalidate();
     }
     this.commit();
@@ -272,7 +429,7 @@ export class TideChart {
   setChartType(t: ChartType): void {
     this.chartType = t;
     this.commit();
-    this.invalidate();
+    this.invalidateLayers('style');
   }
 
   setAnchorTime(time: number | null): void {
@@ -283,12 +440,39 @@ export class TideChart {
       this.commit();
       return;
     }
-    const i = indexAtOrBefore(this.primary.bars, time);
-    if (i >= 0) this.setAnchorAtIndex(i);
+    const bars = this.primary.bars;
+    if (isReceiptInterval(this.interval)) {
+      const i = indexAtOrBefore(bars, time);
+      if (i >= 0) this.setAnchorAtIndex(i);
+      return;
+    }
+    // ADR-0018: a closed market at `time` → its last close (the observable price then); data
+    // missing while the market was open → the base is NOT shifted silently, the earlier close is offered
+    const p = resolveBarAt(bars, time, this.interval, this.cal);
+    if (p.kind === 'exact') {
+      this.dismiss('presence-anchor');
+      this.setAnchorAtIndex(p.index);
+    } else if (p.kind === 'market-closed') {
+      this.setAnchorAtIndex(p.index);
+      this.reportPresence('anchor', time, p.barT, 'market-closed', null);
+    } else if (p.kind === 'not-loaded' && p.side === 'before' && !this.primary.earliestReached) {
+      const gen = this.gen;
+      void this.ensureCovered(time, gen).then(() => {
+        if (gen === this.gen && this.primary.length && this.primary.bars[0].t <= time) this.setAnchorTime(time);
+      });
+    } else if (p.kind === 'unknown-session') {
+      if (p.earlierIndex < 0) return;
+      this.setAnchorAtIndex(p.earlierIndex);
+      this.reportPresence('anchor', time, bars[p.earlierIndex].t, 'unknown-session', null);
+    } else if (p.kind === 'missing' || (p.kind === 'not-loaded' && p.side === 'after')) {
+      const j = p.kind === 'missing' ? p.earlierIndex : bars.length - 1;
+      const offered = j >= 0 ? bars[j].t : null;
+      this.reportPresence('anchor', time, offered, 'missing', p.expectedT, offered === null ? undefined : { label: this.t('notice.useClose', { time: this.closeLabel(offered) }), run: () => this.setAnchorTime(offered) });
+    }
   }
 
   setEvents(events: MarketEvent[]): void {
-    this.hostEvents = events.filter((e) => e && e.type === 'earnings' && /^\d{4}-\d{2}-\d{2}$/.test(e.date));
+    this.hostEvents = events.filter((e) => e && EVENT_TYPES.includes(e.type) && /^\d{4}-\d{2}-\d{2}$/.test(e.date));
     this.events = this.hostEvents.filter((e) => e.symbol === this.symbol);
     if (this.eventsEnabled) void this.loadEventDaily();
     this.invalidate();
@@ -318,15 +502,17 @@ export class TideChart {
   setHistory(bars: Bar[], spec?: { symbol?: string; interval?: Interval }): void {
     if (this.destroyed) return;
     if (this.source) {
-      this.recordError('ownership', 'setHistory игнорирован: данные принадлежат dataSource (ручной ввод не смешивается с автоматическим).');
+      this.recordError('ownership', 'setHistory ignored: data belongs to dataSource (manual input is not mixed with automatic ingestion).');
       return;
     }
     if (spec?.symbol) this.symbol = spec.symbol;
     if (spec?.interval) this.interval = spec.interval;
     this.gen++;
-    this.primary = new SeriesStore(this.symbol, this.interval);
+    this.primary = createSeriesStore(this.symbol, this.interval);
     this.primary.mergeHistory(bars, true);
     this.primary.earliestReached = true;
+    this.loadTimer.begin(this.gen, this.symbol, this.interval);
+    this.loadTimer.arrived(this.gen, 'host');
     this.afterDataChange();
     this.setLiveView(this.defaultBars());
     this.dataState = 'history';
@@ -343,7 +529,7 @@ export class TideChart {
   pushLiveUpdate(u: PriceObservation | (Bar & { symbol?: string })): void {
     if (this.destroyed) return;
     if (this.source) {
-      this.recordError('ownership', 'pushLiveUpdate игнорирован: поток принадлежит dataSource.');
+      this.recordError('ownership', 'pushLiveUpdate ignored: the stream belongs to dataSource.');
       return;
     }
     if ('price' in u) {
@@ -356,7 +542,9 @@ export class TideChart {
       this.afterDataChange();
     }
     this.dataState = 'forming';
-    this.invalidate();
+    // layers were invalidated by the update itself (tail / data); only the chrome is left
+    this.dirtyUi = true;
+    this.schedule();
   }
 
   getSnapshot(): TideSnapshot {
@@ -378,6 +566,7 @@ export class TideChart {
         compareIds: [...this.ecIds],
         window: { ...this.ecWindow },
         panelOpen: this.ecOpen,
+        types: [...this.eventTypes],
       },
       panels: { ...this.panels },
       dataAsOf: this.asOf,
@@ -431,24 +620,79 @@ export class TideChart {
       lateObservations: this.primary.lateObservations,
       staleResponsesIgnored: this.staleIgnored,
       gaps: this.gaps.length,
+      presence: this.lastPresence,
+      secondBars: receiptDiagnostics(this.primary),
       generation: this.gen,
+      updates: { ...this.primary.outcomes },
+      render: this.renderDiagnostics(),
+      history: this.runtime ? { cache: this.runtime.cache.stats(), loader: this.runtime.loader.stats() } : null,
+      timing: this.loadTimer.snapshot(),
     };
+  }
+
+  /** Read-only analytical projection for hosts and agents (see ./analytics.ts). */
+  analytics(): TideAnalytics {
+    const ecEvents = this.ecIds.map((id) => this.events.find((e) => e.id === id)).filter((e): e is MarketEvent => Boolean(e));
+    return buildAnalytics({
+      now: Date.now(),
+      symbol: this.symbol,
+      interval: this.interval,
+      instrument: this.instruments.find((i) => i.symbol === this.symbol) ?? null,
+      cal: this.cal,
+      capabilities: this.source?.capabilities() ?? null,
+      status: this.status(),
+      bars: this.primary.bars,
+      earliestReached: this.primary.earliestReached,
+      gaps: this.gaps,
+      repaired: this.repaired,
+      visible: this.primary.length && this.width > 0 ? this.ts.visibleRange() : null,
+      followLive: this.followLive,
+      anchor: this.anchor,
+      anchorState: this.anchorState,
+      compare: this.compareSymbols.map((s) => ({ symbol: s, bars: this.compare.get(s)?.bars ?? [] })),
+      openEventId: this.openEventId,
+      ecWindow: this.ecWindow,
+      comparedEvents: ecEvents,
+      eventDaily: this.eventDaily?.bars ?? [],
+      eventCal: this.evCal(),
+    });
+  }
+
+  /** Signal Engine (ADR-0013): replace the rule set; markers are redrawn from the remaining history. */
+  setSignalRules(rules: readonly unknown[]): SetRulesResult {
+    const res = this.signals.setRules(rules);
+    this.inv.mark('annotations');
+    this.schedule();
+    return res;
+  }
+
+  signalsState(): SignalsState {
+    return this.signals.state(this.destroyed ? [] : [this.symbol, ...this.compareSymbols]);
   }
 
   destroy(): void {
     if (this.destroyed) return;
+    this.signals.clear();
     this.saveNow();
+    this.stashToCache();
+    this.fade = null;
     this.destroyed = true;
+    this.genAbort.abort();
     this.gen++;
     this.eventsGen++;
     this.liveOffs = [];
     this.res.dispose();
+    this.renderer.dispose();
     this.root.remove();
     this.emit('destroy', {});
     this.listeners.clear();
     this.compare.clear();
-    this.primary = new SeriesStore(this.symbol, this.interval);
+    this.primary = createSeriesStore(this.symbol, this.interval);
     this.eventDaily = null;
+    this.benchDaily = null;
+    this.benchSymbol = null;
+    this.eventCalendar = null;
+    this.metricsCache.clear();
   }
 
   // =================================================================== init & data runtime
@@ -469,8 +713,11 @@ export class TideChart {
       this.res.done(ac);
     }
     if (this.destroyed) return;
+    // instruments found by search earlier (kept in the snapshot) are looked up again
+    await this.resolveMissing([this.symbol, ...this.compareSymbols]);
+    if (this.destroyed) return;
     if (!this.instruments.some((i) => i.symbol === this.symbol) && this.instruments.length) {
-      this.notify({ id: 'sym', tone: 'warn', text: `Сохранённый инструмент ${this.symbol} недоступен — открыт ${this.instruments[0].symbol}.` });
+      this.notify({ id: 'sym', tone: 'warn', text: this.t('notice.symbolUnavailable', { saved: this.symbol, opened: this.instruments[0].symbol }) });
       this.symbol = this.instruments[0].symbol;
       this.useCalendarOf(this.symbol);
       this.anchor = null;
@@ -482,7 +729,7 @@ export class TideChart {
       const dropped = this.compareSymbols.filter((s) => !known.has(s));
       if (dropped.length) {
         this.compareSymbols = this.compareSymbols.filter((s) => known.has(s));
-        this.notify({ id: 'cmp-drop', tone: 'info', text: `Сравнение с ${dropped.join(', ')} снято: этих инструментов нет в текущем источнике данных.` });
+        this.notify({ id: 'cmp-drop', tone: 'info', text: this.t('notice.compareDropped', { symbols: dropped.join(', ') }) });
         this.commit();
       }
     }
@@ -491,100 +738,191 @@ export class TideChart {
   }
 
   private async fetch(symbol: string, interval: Interval, req: { endBefore?: number; range?: { from: number; to: number } }): Promise<HistoryResponse> {
+    // receipt intervals (ADR-0015) have no history anywhere: answer locally, send nothing
+    if (isReceiptInterval(interval)) return liveOnlyHistory(Date.now());
     const ac = this.res.request();
+    // every request belongs to the current context generation: switching symbol/interval aborts it
+    const genSignal = this.genAbort.signal;
+    const relay = () => ac.abort();
+    if (genSignal.aborted) ac.abort();
+    else genSignal.addEventListener('abort', relay, { once: true });
     try {
-      return await this.source!.loadHistory({ symbol, interval, limit: PAGE, ...req }, ac.signal);
+      // the series on screen answers the user's action; older pages, comparisons and
+      // reconciliation can wait for spare quota (the source decides what that means)
+      // an older page of the series on screen is what the user is scrolling towards: interactive too
+      const priority = symbol === this.symbol && !req.range ? 'interactive' : 'background';
+      const full = { symbol, interval, limit: PAGE, priority, ...req } as const;
+      return await (this.runtime ? this.runtime.loader.load(full, ac.signal) : this.source!.loadHistory(full, ac.signal));
     } finally {
+      genSignal.removeEventListener('abort', relay);
       this.res.done(ac);
+    }
+  }
+
+  /** New context generation: cancels in-flight requests of the previous one (their late answers are ignored anyway). */
+  private beginGeneration(): number {
+    this.fade = null;
+    this.genAbort.abort();
+    this.genAbort = new AbortController();
+    return ++this.gen;
+  }
+
+  /** Keep the official bars of the outgoing series in the bounded cache (switching back is instant). */
+  private stashToCache(): void {
+    const cache = this.runtime?.cache;
+    if (!cache) return;
+    for (const st of [this.primary, ...this.compare.values()]) {
+      if (st.length) cache.put(st.symbol, st.interval, { bars: st.bars, earliestReached: st.earliestReached });
     }
   }
 
   /** (Re)load the primary series and comparisons. Late responses of older generations are ignored. */
   private async loadSeries(vp: ViewportSnapshot | null): Promise<void> {
     if (!this.source || this.destroyed) return;
-    const gen = ++this.gen;
+    this.stashToCache();
+    const gen = this.beginGeneration();
+    this.loadTimer.begin(gen, this.symbol, this.interval);
     for (const off of this.liveOffs) off();
     this.liveOffs = [];
     this.res.clearTimeout(this.reconcileTimer);
     this.reconcileFrom = null;
-    this.primary = new SeriesStore(this.symbol, this.interval);
-    this.compare = new Map(this.compareSymbols.map((s) => [s, new SeriesStore(s, this.interval)]));
+    this.primary = createSeriesStore(this.symbol, this.interval);
+    this.compare = new Map(this.compareSymbols.map((s) => [s, createSeriesStore(s, this.interval)]));
     this.gaps = [];
     this.repaired = [];
     this.crosshair = null;
     this.dataState = 'loading';
     this.dismiss('load-error');
     this.dismiss('range');
+    // paging state belongs to the previous series: a page still in flight for it must not block this one
+    this.loadingMore = false;
+    this.pageFailures = 0;
+    this.loadMoreBlockedUntil = 0;
+    this.dismiss('page');
+    if (isReceiptInterval(this.interval)) {
+      // ADR-0018: on a closed market no second bar can form; the nearest data is the last session
+      // on a source-time interval — offered, not switched to behind the person's back
+      if (this.marketClosedNow())
+        this.notify({ id: 'second-bars', tone: 'info', text: this.t('secondBars.marketClosed'), actions: [{ label: this.t('secondBars.showLastSession'), run: () => this.setTimeframe('1min') }] });
+      else this.notify({ id: 'second-bars', tone: 'info', text: this.t('secondBars.liveOnly') });
+    }
+    else this.dismiss('second-bars');
     this.syncChrome();
     this.emitData();
     this.invalidate();
     const symbol = this.symbol;
     const interval = this.interval;
-    let resp: HistoryResponse;
+    const cache = this.runtime?.cache ?? null;
+    const now = this.source.now();
+    // ---- stale-while-revalidate: cached OFFICIAL bars are shown at once, labelled `cached` with
+    // their as-of; a fresh entry needs no request at all, a stale one is revalidated below.
+    const hit = cache?.get(symbol, interval, now) ?? null;
+    if (hit) {
+      this.primary.mergeHistory(hit.entry.bars, true);
+      this.primary.earliestReached = hit.entry.earliestReached;
+      this.loadTimer.arrived(gen, 'cache', hit.fresh);
+      this.asOf = hit.entry.asOf;
+      this.dataState = hit.fresh ? 'history' : 'cached';
+      this.afterDataChange();
+      if (vp?.mode === 'range') this.setRangeView(vp.from, vp.to);
+      else this.setLiveView(vp?.mode === 'live' ? vp.bars : this.defaultBars());
+      this.emitData();
+      if (!this.readyEmitted) {
+        this.readyEmitted = true;
+        this.emit('ready', { symbol, interval });
+      }
+      this.invalidate();
+    }
+    const cmpHits = new Map(this.compareSymbols.map((s) => [s, cache?.get(s, interval, now) ?? null]));
+    // S3 (ADR-0012): compare pages are requested now, in parallel (fetch() gives them background
+    // priority), but only the primary is awaited — the first frame never waits for a comparison.
+    const cmpSymbols = [...this.compareSymbols];
+    this.pendingCompare = new Set(cmpSymbols);
+    const cmpLoads = cmpSymbols.map((s) => (cmpHits.get(s)?.fresh ? Promise.resolve(null) : this.fetch(s, interval, {}).catch((e) => e as Error)));
+    let resp: HistoryResponse | null = null;
     try {
-      const [p, ...cs] = await Promise.all([
-        this.fetch(symbol, interval, {}),
-        ...this.compareSymbols.map((s) => this.fetch(s, interval, {}).catch((e) => e as Error)),
-      ]);
+      const p = hit?.fresh ? null : await this.fetch(symbol, interval, {});
       if (gen !== this.gen) {
         this.staleIgnored++;
         return;
       }
       resp = p;
-      this.primary.mergeHistory(p.bars, true);
-      this.primary.earliestReached = p.earliestReached;
-      cs.forEach((r, k) => {
-        const st = this.compare.get(this.compareSymbols[k]);
-        if (!st) return;
-        if (r instanceof Error) this.notify({ id: `cmp-${st.symbol}`, tone: 'warn', text: `${st.symbol}: история не загружена (${r.message}).` });
-        else {
-          st.mergeHistory(r.bars, true);
-          st.earliestReached = r.earliestReached;
-        }
-      });
+      if (p) {
+        // a latest page that does not reach the cached tail: the bars between were never seen —
+        // drop the cache instead of showing "not loaded" as a market gap
+        if (hit && !continuousWith(this.primary.bars, p.bars)) this.primary = createSeriesStore(symbol, interval);
+        this.keepCrosshairBar(() => this.primary.mergeHistory(p.bars, true));
+        this.primary.earliestReached = this.primary.earliestReached || p.earliestReached;
+        this.loadTimer.arrived(gen, 'network');
+        cache?.put(symbol, interval, { bars: this.primary.bars, earliestReached: this.primary.earliestReached, fetchedAt: p.fetchedAt, asOf: p.asOf });
+      }
     } catch (e) {
       if (gen !== this.gen) {
         this.staleIgnored++;
         return;
       }
       if (e instanceof DataError && e.kind === 'aborted') return;
-      this.dataState = 'error';
       const msg = (e as Error).message;
       this.recordError('history', msg);
-      this.notify({
-        id: 'load-error',
-        tone: 'error',
-        text: `История не загружена: ${msg}`,
-        actions: [{ label: 'Повторить', run: () => void this.loadSeries(vp) }],
-      });
+      const text = this.userMessage(e);
+      // quota is temporary: keep what is on screen and load again when the source expects room
+      // (bounded: after a few tries the user gets an explicit "retry" instead)
+      if (e instanceof DataError && e.kind === 'rate_limit' && this.quotaRetries < 5) {
+        this.quotaRetries++;
+        this.dataState = hit ? 'cached' : 'loading';
+        this.notify({ id: 'load-error', tone: 'info', text: hit ? this.t('notice.loadErrorCached', { text, asOf: hit.entry.asOf ? this.fmt.time(hit.entry.asOf) : '' }) : this.t('notice.loadError', { text }) });
+        const retryGen = gen;
+        this.res.clearTimeout(this.quotaRetryTimer);
+        this.quotaRetryTimer = this.res.timeout(() => {
+          if (retryGen === this.gen && !this.destroyed) void this.loadSeries(this.currentViewport() ?? vp);
+        }, Math.min(70_000, Math.max(2_000, e.retryAfterMs ?? 15_000)));
+        this.emitData();
+        this.invalidate();
+        return;
+      }
+      if (hit) {
+        // keep showing the cached bars, honestly labelled; never pretend they are current
+        this.dataState = 'cached';
+        this.notify({
+          id: 'load-error',
+          tone: 'warn',
+          text: this.t('notice.loadErrorCached', { text, asOf: hit.entry.asOf ? this.fmt.time(hit.entry.asOf) : '' }),
+          actions: [{ label: this.t('common.retry'), run: () => void this.loadSeries(this.currentViewport()) }],
+        });
+      } else {
+        this.dataState = 'error';
+        this.notify({
+          id: 'load-error',
+          tone: 'error',
+          text: this.t('notice.loadError', { text }),
+          actions: [{ label: this.t('common.retry'), run: () => void this.loadSeries(vp) }],
+        });
+      }
       this.emitData();
       this.invalidate();
       return;
     }
-    this.asOf = resp.asOf;
+    this.quotaRetries = 0;
+    this.asOf = resp ? resp.asOf : (hit?.entry.asOf ?? this.asOf);
     this.reconciledUntil = lastOfficial(this.primary.bars);
     this.afterDataChange();
-    // ---- viewport
-    if (vp?.mode === 'range') {
-      await this.ensureCovered(vp.from, gen);
-      if (gen !== this.gen) return;
-      if (this.primary.length && vp.to < this.primary.bars[0].t) {
-        this.notify({
-          id: 'range',
-          tone: 'info',
-          text: `Для интервала ${INTERVAL_LABEL[this.interval]} история доступна с ${this.fmt.barTime(this.primary.bars[0].t, this.interval)}. Показан ближайший доступный период.`,
-        });
-        this.ts.width = this.layout.plotW;
-        this.ts.setVisibleIndices(0, Math.min(this.primary.length - 1, this.defaultBars()));
-        this.followLive = false;
-      } else this.setRangeView(vp.from, vp.to);
-    } else this.setLiveView(vp?.mode === 'live' ? vp.bars : this.defaultBars());
-    // ---- anchor (may need older history; never re-based to the first visible bar)
-    await this.ensureAnchorCovered(gen);
-    if (gen !== this.gen) return;
+    // the cached paint already applied the requested view; keep what the user did since then
+    if (hit) vp = this.currentViewport() ?? vp;
+    // ---- first show (ADR-0012 S1): draw the primary with what has arrived. Comparisons (S3) and
+    // older pages for a restored range or the anchor base (S4) follow without holding this frame.
+    if (vp?.mode === 'range') this.setRangeView(vp.from, vp.to);
+    else this.setLiveView(vp?.mode === 'live' ? vp.bars : this.defaultBars());
+    // S4 paging starts before the anchor is resolved, so one loop owns loadMore at a time:
+    // restored range first, then the anchor base (below)
+    const rangeCovered = vp?.mode === 'range' ? this.ensureCovered(vp.from, gen) : Promise.resolve();
+    // the base is resolved over the series loaded so far; an anchor before the loaded history is
+    // reported as "loading" (never re-based silently) and resolved again once the pages land
     this.resolveAnchorState();
     this.dataState = this.market === 'closed' ? 'market_closed' : lastIsProvisional(this.primary.bars) ? 'forming' : 'history';
+    // a receipt series starts empty and stays `loading` until the first admitted price (ADR-0015 §3)
+    if (isReceiptInterval(interval) && !this.primary.length) this.dataState = 'loading';
     this.subscribeLive(gen);
+    void this.settleCompares(gen, interval, cmpSymbols, cmpHits, cmpLoads);
     if (this.eventsEnabled) void this.loadEventDaily();
     this.emitData();
     if (!this.readyEmitted) {
@@ -593,13 +931,97 @@ export class TideChart {
     }
     this.emitRange();
     this.invalidate();
+    // ---- restored range (S4): page back until it is covered, then apply it exactly
+    await rangeCovered;
+    if (gen !== this.gen) return;
+    if (vp?.mode === 'range') {
+      const range = vp;
+      if (this.primary.length && range.to < this.primary.bars[0].t) {
+        this.notify({
+          id: 'range',
+          tone: 'info',
+          text: this.t('notice.rangeClamped', { interval: INTERVAL_LABEL[this.interval], from: this.fmt.barTime(this.primary.bars[0].t, this.interval) }),
+        });
+        this.ts.width = this.layout.plotW;
+        this.ts.setVisibleIndices(0, Math.min(this.primary.length - 1, this.defaultBars()));
+        this.followLive = false;
+      } else this.setRangeView(range.from, range.to);
+      this.emitRange();
+      this.invalidate();
+    }
+    // ---- anchor base (S4): page back to it, then resolve the common base again
+    if (this.anchor) {
+      await this.ensureAnchorCovered(gen);
+      if (gen !== this.gen) return;
+      this.resolveAnchorState();
+    }
+  }
+
+  /**
+   * S3 of ADR-0012: comparison pages requested by loadSeries are merged as each one arrives, after
+   * the primary is already on screen. Until then a comparison is "pending": it takes no part in the
+   * common base, so the primary is never normalized against a series that has not loaded yet.
+   */
+  private async settleCompares(
+    gen: number,
+    interval: Interval,
+    symbols: string[],
+    hits: Map<string, ReturnType<HistoryRuntime['cache']['get']>>,
+    loads: Promise<HistoryResponse | Error | null>[],
+  ): Promise<void> {
+    const cache = this.runtime?.cache ?? null;
+    await Promise.all(
+      loads.map(async (load, k) => {
+        const r = await load;
+        const sym = symbols[k];
+        if (gen !== this.gen || this.destroyed) return void this.staleIgnored++;
+        const st = this.compare.get(sym);
+        if (st) {
+          const ch = hits.get(sym) ?? null;
+          if (r instanceof Error) {
+            if (ch) st.mergeHistory(ch.entry.bars, true);
+            this.notify({ id: `cmp-${sym}`, tone: 'warn', text: this.t('notice.cmpNotUpdated', { symbol: sym, reason: this.userMessage(r), cached: ch ? 1 : '' }) });
+          } else if (r === null) {
+            if (ch) {
+              st.mergeHistory(ch.entry.bars, true);
+              st.earliestReached = ch.entry.earliestReached;
+            }
+          } else {
+            if (ch && continuousWith(ch.entry.bars, r.bars)) {
+              st.mergeHistory(ch.entry.bars, true);
+              st.earliestReached = ch.entry.earliestReached;
+            }
+            st.mergeHistory(r.bars, true);
+            st.earliestReached = st.earliestReached || r.earliestReached;
+            cache?.put(sym, interval, { bars: st.bars, earliestReached: st.earliestReached, fetchedAt: r.fetchedAt, asOf: r.asOf });
+          }
+          // the primary may already have paged back (anchor / restored range): reach its first bar
+          let guard = 0;
+          while (st.length && this.primary.length && st.bars[0].t > this.primary.bars[0].t && !st.earliestReached && guard++ < 30) {
+            try {
+              const more = await this.fetch(sym, interval, { endBefore: st.bars[0].t });
+              if (gen !== this.gen || this.destroyed) return void this.staleIgnored++;
+              st.mergeHistory(more.bars, true);
+              st.earliestReached = more.earliestReached;
+            } catch (e) {
+              if (gen !== this.gen || (e instanceof DataError && e.kind === 'aborted')) return;
+              this.notify({ id: `cmp-${sym}`, tone: 'warn', text: this.t('notice.cmpEarlyNotLoaded', { symbol: sym, reason: this.userMessage(e) }) });
+              break;
+            }
+          }
+        }
+        this.pendingCompare.delete(sym);
+        this.resolveAnchorState();
+        this.invalidateLayers('data');
+      }),
+    );
   }
 
   private async reloadCompare(): Promise<void> {
     const gen = this.gen;
     const syms = this.compareSymbols;
     const next = new Map<string, SeriesStore>();
-    for (const s of syms) next.set(s, this.compare.get(s) ?? new SeriesStore(s, this.interval));
+    for (const s of syms) next.set(s, this.compare.get(s) ?? createSeriesStore(s, this.interval));
     this.compare = next;
     for (const off of this.liveOffs) off();
     this.liveOffs = [];
@@ -622,7 +1044,7 @@ export class TideChart {
           }
         } catch (e) {
           if (gen !== this.gen) return;
-          this.notify({ id: `cmp-${s}`, tone: 'warn', text: `${s}: история не загружена (${(e as Error).message}).` });
+          this.notify({ id: `cmp-${s}`, tone: 'warn', text: this.t('notice.cmpNotLoaded', { symbol: s, reason: this.userMessage(e) }) });
         }
       }),
     );
@@ -654,22 +1076,29 @@ export class TideChart {
         break;
       }
       case 'transport': {
-        const prev = this.transport;
         if (sym !== this.symbol) break; // one transport per source; follow the primary lease
         this.transport = msg.state;
-        if (msg.state === 'open' && (prev === 'retrying' || prev === 'offline')) {
-          this.notify({ id: 'net', tone: 'info', text: 'Соединение восстановлено. Сверяю пропущенный участок с историей…' });
+        // a break is remembered until the stream is open again: recovery usually goes
+        // retrying → connecting → open, so "previous state" alone would miss it and the
+        // reconnect notice would stay up over a live chart
+        const restored = msg.state === 'open' && this.netBroken;
+        if (msg.state === 'open') {
+          this.netBroken = false;
+          this.streamOpenedAt = Date.now();
+        }
+        // receipt bars have nothing to reconcile with (ADR-0015 §5): the silence stays a gap
+        if (restored && isReceiptInterval(this.interval)) this.dismiss('net');
+        else if (restored) {
+          this.notify({ id: 'net', tone: 'info', text: this.t('notice.netRestored'), ttlMs: 4000 });
           this.requestReconcile(this.reconciledUntil ?? this.primary.last()?.t ?? 0, 50);
         }
         if (msg.state === 'offline' || msg.state === 'retrying') {
-          this.notify({
-            id: 'net',
-            tone: 'warn',
-            text:
-              msg.state === 'offline'
-                ? 'Соединение потеряно. Загруженные данные доступны; новые свечи не придумываются.'
-                : `Переподключение… попытка ${msg.attempt ?? 1}${msg.retryInMs ? `, через ${(msg.retryInMs / 1000).toFixed(1)} с` : ''}`,
-          });
+          this.netBroken = true;
+          // a break in the stream: no signal window may span it (ADR-0013 §4)
+          this.signals.discontinuity(null);
+          // the header status already says "no connection · data as of … · Retry" for both states;
+          // a banner over the chart would repeat it (and could outlive the break)
+          this.dismiss('net');
         }
         this.emitData();
         this.dirtyUi = true;
@@ -688,15 +1117,22 @@ export class TideChart {
         this.schedule();
         break;
       case 'subscription':
-        if (!msg.ok) this.notify({ id: `sub-${msg.symbol}`, tone: 'warn', text: `Подписка ${msg.symbol} отклонена: ${msg.detail ?? 'нет доступа'}` });
+        if (!msg.ok) {
+          this.recordError('subscription', `${msg.symbol}: ${msg.detail ?? 'refused'}`);
+          this.notify({ id: `sub-${msg.symbol}`, tone: 'warn', text: this.t('notice.liveUnavailable', { symbol: msg.symbol }) });
+        }
         break;
     }
   }
 
   private handlePrice(store: SeriesStore, obs: PriceObservation): void {
+    // signals see every observation, whatever the bar classifier decides below (ADR-0013 §2)
+    const receivedAt = Date.now();
+    this.signals.observe(obs.symbol === store.symbol ? obs : { ...obs, symbol: store.symbol }, receivedAt);
     const before = store.length;
-    const out = store.applyObservation(obs, this.cal);
-    if (out.kind === 'duplicate' || out.kind === 'outside-session') return;
+    // receipt series key bars by receivedAt (ADR-0015); source-time series ignore it
+    const out = store.applyObservation(obs, this.cal, receivedAt);
+    if (out.kind === 'duplicate' || out.kind === 'outside-session' || out.kind === 'refused') return;
     this.lastUpdateAt = Date.now();
     this.asOf = Math.max(this.asOf ?? 0, obs.time);
     if (out.kind === 'new-bar') {
@@ -705,7 +1141,7 @@ export class TideChart {
       const prev = store.bars[store.length - 2];
       if (prev?.provisional) this.requestReconcile(prev.t, 1500);
       if (out.streamGapFrom !== undefined) {
-        this.notify({ id: 'stream-gap', tone: 'warn', text: 'В потоке пропуск: часть интервалов не получена. Запрашиваю историю для сверки…' });
+        this.notify({ id: 'stream-gap', tone: 'warn', text: this.t('notice.streamGap') });
         this.requestReconcile(out.streamGapFrom, 300);
       }
       if (store === this.primary) this.afterDataChange();
@@ -714,14 +1150,18 @@ export class TideChart {
     }
     if (this.dataState !== 'reconciling' && this.dataState !== 'market_closed') this.dataState = 'forming';
     if (store === this.primary || this.mode() === 'percent') {
-      this.dirtyBase = true;
+      // the forming bar changed in place → 'tail' frame (partial series repaint); new bar → 'data'
+      const inPlace = out.kind === 'updated' || (out.kind === 'late-extended' && out.t === store.last()?.t);
+      if (inPlace) this.inv.mark('tail');
+      else if (out.kind !== 'stale-official') this.inv.mark('data');
       this.dirtyUi = true;
       this.schedule();
     }
   }
 
   private requestReconcile(fromT: number, delay: number): void {
-    if (!this.source) return;
+    // receipt bars have no official version to reconcile with (ADR-0015 §3)
+    if (!this.source || isReceiptInterval(this.interval)) return;
     this.reconcileFrom = this.reconcileFrom === null ? fromT : Math.min(this.reconcileFrom, fromT);
     this.res.clearTimeout(this.reconcileTimer);
     const gen = this.gen;
@@ -740,7 +1180,9 @@ export class TideChart {
     this.schedule();
     const gapsBefore = this.gaps.filter((g) => g.to >= from);
     try {
-      const all = [this.primary, ...this.compare.values()];
+      // a comparison whose market has had no session since `from` has nothing new to reconcile:
+      // asking anyway spends a credit per series every bar (e.g. AAPL/MSFT next to BTC on a weekend)
+      const all = [this.primary, ...[...this.compare.values()].filter((st) => this.mayHaveNewBars(st, from))];
       const resps = await Promise.all(all.map((st) => this.fetch(st.symbol, this.interval, { range: { from, to: Number.MAX_SAFE_INTEGER } })));
       if (gen !== this.gen) return void this.staleIgnored++;
       resps.forEach((r, k) => {
@@ -778,7 +1220,7 @@ export class TideChart {
         this.notify({
           id: 'stream-gap',
           tone: 'info',
-          text: `История дополнена: восстановлено баров — ${n} (${this.fmt.barTime(fixed[0].from, this.interval)} – ${this.fmt.barTime(fixed[fixed.length - 1].to, this.interval)}). Тики внутри баров не восстанавливаются.`,
+          text: this.t('notice.historyRepaired', { n, from: this.fmt.barTime(fixed[0].from, this.interval), to: this.fmt.barTime(fixed[fixed.length - 1].to, this.interval) }),
         });
       } else this.dismiss('stream-gap');
       if (this.transport === 'open') this.dismiss('net');
@@ -805,40 +1247,101 @@ export class TideChart {
     if (Date.now() < this.loadMoreBlockedUntil) return false;
     this.loadingMore = true;
     this.invalidate();
+    let more = false;
     try {
       const r = await this.fetch(this.symbol, this.interval, { endBefore: this.primary.bars[0].t });
       if (gen !== this.gen) {
         this.staleIgnored++;
         return false;
       }
+      if (this.pageFailures) {
+        this.pageFailures = 0;
+        this.dismiss('page');
+      }
+      const oldFirst = this.primary.bars[0].t;
       const m = this.keepCrosshairBar(() => this.primary.mergeHistory(r.bars, true));
       this.primary.earliestReached = r.earliestReached;
       this.ts.shift(m.prepended); // same bars stay under the same pixels; anchor untouched
-      const first = this.primary.bars[0].t;
-      for (const st of this.compare.values()) {
-        let guard = 0;
-        while (st.length && st.bars[0].t > first && !st.earliestReached && guard++ < 10) {
-          const c = await this.fetch(st.symbol, this.interval, { endBefore: st.bars[0].t });
-          if (gen !== this.gen) return false;
-          st.mergeHistory(c.bars, true);
-          st.earliestReached = c.earliestReached;
-        }
-      }
+      // the page is shown now, fading in; comparisons catch up on their own and never hold it back
+      if (m.prepended > 0) this.startFadeIn(oldFirst);
       this.afterDataChange();
       this.resolveAnchorState();
-      return m.prepended > 0;
+      void this.extendCompares(gen);
+      more = m.prepended > 0;
+      return more;
     } catch (e) {
       if (gen !== this.gen || (e instanceof DataError && e.kind === 'aborted')) return false;
-      this.loadMoreBlockedUntil = Date.now() + 3000;
       this.recordError('history-page', (e as Error).message);
-      this.notify({ id: 'page', tone: 'warn', text: `Не удалось загрузить более раннюю историю: ${(e as Error).message}` });
+      // one quick silent retry (the provider sometimes drops a single page); then back off and say so
+      if (this.pageFailures++ === 0) {
+        this.loadMoreBlockedUntil = Date.now() + 700;
+        this.res.timeout(() => this.maybeLoadMore(), 750);
+        return false;
+      }
+      this.loadMoreBlockedUntil = Date.now() + 3000;
+      this.notify({ id: 'page', tone: 'warn', text: this.t('notice.pageUnavailable', { reason: this.userMessage(e) }) });
       return false;
     } finally {
       if (gen === this.gen) {
         this.loadingMore = false;
         this.invalidate();
+        // the user may already be past the next threshold: stay ahead without waiting for a scroll
+        if (more) this.res.frame(() => this.maybeLoadMore());
       }
     }
+  }
+
+  /** Comparison series follow the primary's earliest bar, all in parallel (background priority). */
+  private async extendCompares(gen: number): Promise<void> {
+    const first = this.primary.bars[0]?.t;
+    if (first === undefined) return;
+    await Promise.all(
+      [...this.compare.values()].map(async (st) => {
+        let guard = 0;
+        try {
+          while (st.length && st.bars[0].t > first && !st.earliestReached && guard++ < 10) {
+            const c = await this.fetch(st.symbol, this.interval, { endBefore: st.bars[0].t });
+            if (gen !== this.gen) return;
+            st.mergeHistory(c.bars, true);
+            st.earliestReached = c.earliestReached;
+            this.dirtyBase = true;
+            this.schedule();
+          }
+        } catch {
+          /* a comparison page that fails leaves that line shorter; the primary is unaffected */
+        }
+      }),
+    );
+    if (gen === this.gen) this.resolveAnchorState();
+  }
+
+  /**
+   * Fade state for this frame. While it runs, every frame re-marks 'data' (a bounded animation:
+   * FADE_MS, then it stops exactly at alpha = 1 and nothing more is scheduled).
+   */
+  private fadeFrame(bars: readonly { t: number }[]): { index: number; alpha: number } | null {
+    const f = this.fade;
+    if (!f) return null;
+    const alpha = Math.min(1, (performance.now() - f.start) / FADE_MS);
+    const index = indexAtOrBefore(bars as Bar[], f.beforeT);
+    if (alpha >= 1 || index <= 0) {
+      this.fade = null;
+      return null;
+    }
+    this.res.frame(() => {
+      if (!this.fade) return;
+      this.inv.mark('data');
+      this.schedule();
+    });
+    return { index: bars[index].t === f.beforeT ? index : index + 1, alpha: alpha * alpha * (3 - 2 * alpha) };
+  }
+
+  /** Newly prepended history fades in instead of popping (bars older than `beforeT`). */
+  private startFadeIn(beforeT: number): void {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    this.fade = { beforeT, start: performance.now() };
+    this.dirtyBase = true;
+    this.schedule();
   }
 
   private async ensureCovered(t: number, gen: number): Promise<void> {
@@ -857,12 +1360,14 @@ export class TideChart {
 
   private maybeLoadMore(): void {
     if (!this.primary.length) return;
+    // prefetch two screens (at least 150 bars) ahead of the left edge: a provider page can take
+    // seconds, and the user must not reach the edge before it arrives (bounded by the page size)
     const { from } = this.ts.visibleRange();
-    if (from < 40) void this.loadMore(this.gen);
+    if (from < Math.min(PAGE, Math.max(150, Math.round(2 * this.ts.visibleBarCount())))) void this.loadMore(this.gen);
   }
 
   private afterDataChange(): void {
-    this.gaps = findGaps(this.primary.bars, this.interval, this.cal);
+    this.gaps = gapsFor(this.primary.bars, this.interval, this.cal);
     this.dirtyBase = true;
     this.dirtyUi = true;
     this.schedule();
@@ -878,10 +1383,10 @@ export class TideChart {
     this.notify({
       id: 'pick',
       tone: 'info',
-      text: 'Выберите базу сравнения: нажмите на свечу (или клавиша A на выделенной). База не сдвигается при прокрутке и масштабе.',
+      text: this.t('notice.pickAnchor'),
       actions: [
-        { label: 'База = последняя видимая', run: () => this.setAnchorAtIndex(Math.min(this.primary.length - 1, this.ts.visibleRange().to)) },
-        { label: 'Отмена', run: () => this.cancelPick() },
+        { label: this.t('notice.pickAnchorLastVisible'), run: () => this.setAnchorAtIndex(Math.min(this.primary.length - 1, this.ts.visibleRange().to)) },
+        { label: this.t('common.cancel'), run: () => this.cancelPick() },
       ],
     });
     this.root.classList.add('tide-picking');
@@ -902,7 +1407,72 @@ export class TideChart {
     this.cancelPick();
     this.resolveAnchorState();
     this.commit();
-    this.announce(`База сравнения закреплена: close ${this.fmt.barTime(bar.t, this.interval)}`);
+    this.announce(this.t('notice.anchorSet', { time: this.fmt.barTime(bar.t, this.interval) }));
+  }
+
+  /** False only when the calendar proves the series' market had no session after `from` and nothing provisional is held. */
+  private mayHaveNewBars(st: SeriesStore, from: number): boolean {
+    const cal = this.calendarFor(st.symbol);
+    if (!cal) return true;
+    if (st.bars.some((b) => b.provisional && b.t >= from)) return true;
+    const now = Date.now();
+    if (bucketOf(now - 1, this.interval, cal) !== null) return true; // open now
+    const lc = lastClosedBar(now, this.interval, cal);
+    // unknown (calendar out of range) → ask; a session that closed after `from` → ask
+    return lc === null || closeInstant(lc, this.interval, cal) > from;
+  }
+
+  /** The primary's market has no session right now by its calendar (null calendar range → false: unknown is not closed). */
+  private marketClosedNow(): boolean {
+    if (this.market === 'closed' || this.dataState === 'market_closed') return true;
+    const now = Date.now();
+    return this.cal.covers(localDateKey(now, this.cal.zone)) && bucketOf(now, '1min', this.cal) === null;
+  }
+
+  /**
+   * Watermark of an empty chart (ADR-0018): a closed market is expected and says so; an empty
+   * answer while the market is open (or unknown) is "no data", never dressed up as closed.
+   */
+  private emptyWatermark(): string | null {
+    if (this.dataState === 'loading') return isReceiptInterval(this.interval) && this.source && this.marketClosedNow() ? this.t('watermark.marketClosed') : this.source ? null : this.t('watermark.loading');
+    if (this.dataState === 'error') return this.t('watermark.unavailable');
+    return this.marketClosedNow() && isReceiptInterval(this.interval) ? this.t('watermark.marketClosed') : this.t('watermark.empty');
+  }
+
+  /** Why a compared series has no value at bar `t`: its market had no session then, or the data is missing. */
+  private missingLabel(symbol: string, t: number): string {
+    const cal = symbol === this.symbol ? this.cal : this.calendarFor(symbol);
+    const at = closeInstant(t, this.interval, this.cal) - 1;
+    return cal && bucketOf(at, this.interval, cal) === null ? this.t('common.marketClosed') : this.t('common.noData');
+  }
+
+  /** Session calendar of a compared symbol (from the data source); null without a source. */
+  private calendarFor(symbol: string): SessionCalendar | null {
+    if (!this.source) return null;
+    const spec = this.source.calendar(symbol);
+    const key = `${symbol}|${spec.id}|${spec.validTo}`;
+    let cal = this.cmpCalendars.get(key);
+    if (!cal) {
+      cal = calendarOf(spec);
+      this.cmpCalendars.set(key, cal);
+    }
+    return cal;
+  }
+
+  /** Explains an as-of base (market closed at the base instant) with the actual close used. */
+  private closedMarketNote(primaryAsOf: number | null, cmps: readonly string[], asOf: readonly (number | null)[]): string | null {
+    const parts: string[] = [];
+    if (primaryAsOf !== null) parts.push(`${this.symbol} — close ${this.closeLabel(primaryAsOf)}`);
+    cmps.forEach((s, k) => {
+      const t = asOf[k + 1];
+      if (t === null || t === undefined) return;
+      const cal = this.calendarFor(s) ?? this.cal;
+      const at = isIntraday(this.interval) ? this.fmt.barTime(closeInstant(t, this.interval, cal), this.interval) : this.fmt.barTime(t, this.interval);
+      parts.push(`${s} — close ${at}`);
+    });
+    if (!parts.length) return null;
+    const when = this.anchor ? `close ${this.closeLabel(this.anchor.originBarT, this.anchor.originInterval)}` : this.t('notice.baseWord');
+    return this.t('notice.closedMarket', { when, parts: parts.join('; ') });
   }
 
   private resolveAnchorState(): void {
@@ -913,57 +1483,81 @@ export class TideChart {
     } else {
       const r = resolveAnchor(this.anchor, this.interval, this.cal);
       if (!r.ok) {
-        this.anchorState = { ok: false, barT: null, bases: [], shifted: false, detail: r.detail };
+        const detail = this.t(`anchor.${r.code}`);
+        this.anchorState = { ok: false, barT: null, bases: [], shifted: false, detail };
         this.notify({
           id: 'anchor',
           tone: 'warn',
-          text: `База (close ${this.closeLabel(this.anchor.originBarT, this.anchor.originInterval)}, ${INTERVAL_LABEL[this.anchor.originInterval]}) не представима на ${INTERVAL_LABEL[this.interval]}: ${r.detail} Показаны абсолютные цены; база сохранена.`,
+          text: this.t('notice.anchorNotRepresentable', { base: this.closeLabel(this.anchor.originBarT, this.anchor.originInterval), origin: INTERVAL_LABEL[this.anchor.originInterval], interval: INTERVAL_LABEL[this.interval], detail }),
           actions: [
-            { label: `Вернуться на ${INTERVAL_LABEL[this.anchor.originInterval]}`, run: () => this.setTimeframe(this.anchor!.originInterval) },
-            { label: 'Новая база', run: () => this.startAnchorPick() },
+            { label: this.t('notice.backTo', { interval: INTERVAL_LABEL[this.anchor.originInterval] }), run: () => this.setTimeframe(this.anchor!.originInterval) },
+            { label: this.t('notice.newBase'), run: () => this.startAnchorPick() },
           ],
         });
       } else {
-        const series = [this.primary.bars, ...this.compareSymbols.map((s) => this.compare.get(s)?.bars ?? [])];
-        const cb = commonBase(series, r.barT);
+        // a comparison still loading (ADR-0012 S3) joins the common base once its page is merged;
+        // one whose history failed or came back empty has its own notice and must not block the rest
+        const cmps = this.compareSymbols.filter((s) => !this.pendingCompare.has(s) && (this.compare.get(s)?.length ?? 0) > 0);
+        const series = [this.primary.bars, ...cmps.map((s) => this.compare.get(s)?.bars ?? [])];
+        // non-trading time is normal: a series whose market was closed at the base instant uses
+        // its last close before it (as-of), a gap inside its own session still needs a decision
+        const closed = { interval: this.interval, calendars: [this.cal, ...cmps.map((s) => this.calendarFor(s))] };
+        const cb = commonBase(series, r.barT, 0, closed);
         if (cb.ok) {
-          this.anchorState = { ok: true, barT: cb.barT, bases: cb.bases, shifted: cb.shifted };
+          const asOf: (number | null)[] = cb.asOf.slice();
+          if (r.asOf) asOf[0] = cb.barT;
+          this.anchorState = { ok: true, barT: cb.barT, bases: cb.bases, shifted: cb.shifted, asOf, symbols: [this.symbol, ...cmps] };
+          const closedNote = this.closedMarketNote(r.asOf ? cb.barT : null, cmps, cb.asOf);
           if (cb.shifted) {
             this.notify({
               id: 'anchor',
               tone: 'info',
-              text: `Выбранная база close ${this.closeLabel(r.barT)} есть не у всех рядов. Общая допустимая база: close ${this.closeLabel(cb.barT)} (ближайшая более ранняя; будущие котировки не используются).`,
+              text: this.t('notice.anchorShifted', { chosen: this.closeLabel(r.barT), common: this.closeLabel(cb.barT) }),
             });
-          } else this.dismiss('anchor');
+          } else if (closedNote) {
+            // resolveAnchorState runs on every data change: say it once per base, the legend keeps it
+            if (closedNote !== this.lastClosedNote) this.notify({ id: 'anchor', tone: 'info', text: closedNote, ttlMs: 12_000 });
+            this.lastClosedNote = closedNote;
+          } else {
+            this.lastClosedNote = null;
+            this.dismiss('anchor');
+          }
         } else {
           this.anchorState = { ok: false, barT: r.barT, bases: [], shifted: false, detail: cb.detail };
           const loading = cb.reason === 'not-loaded' && !this.primary.earliestReached;
           // never shift the base implicitly: propose the nearest earlier common observation
-          const proposal = cb.reason === 'no-common-observation' ? commonBase(series, r.barT, 10) : null;
+          const proposal = cb.reason === 'no-common-observation' ? commonBase(series, r.barT, 10, closed) : null;
           const all: [string, readonly Bar[]][] = [
             [this.symbol, this.primary.bars],
-            ...this.compareSymbols.map((s): [string, readonly Bar[]] => [s, this.compare.get(s)?.bars ?? []]),
+            ...cmps.map((s): [string, readonly Bar[]] => [s, this.compare.get(s)?.bars ?? []]),
           ];
-          const missing = all.filter(([, b]) => indexOfTime(b, r.barT) < 0).map(([s]) => s);
+          // name only the series that actually block: same rule as the base (closed market → as-of is fine)
+          const missing = all
+            .filter(([, b], k) =>
+              k === 0 ? indexOfTime(b, r.barT) < 0 : !commonBase([this.primary.bars, b], r.barT, 0, { interval: this.interval, calendars: [this.cal, closed.calendars[k]] }).ok,
+            )
+            .map(([s]) => s);
           const first = this.primary.bars[0]?.t;
           const beforeHistory = first !== undefined && r.barT < first && this.primary.earliestReached;
           const where = `close ${this.closeLabel(r.barT)}`;
           const actions: Notice['actions'] = [];
-          if (proposal && proposal.ok) actions.push({ label: `Использовать close ${this.closeLabel(proposal.barT)}`, run: () => this.setAnchorTime(proposal.barT) });
+          if (proposal && proposal.ok) actions.push({ label: this.t('notice.useClose', { time: this.closeLabel(proposal.barT) }), run: () => this.setAnchorTime(proposal.barT) });
           if (this.anchor.originInterval !== this.interval)
-            actions.push({ label: `Вернуться на ${INTERVAL_LABEL[this.anchor.originInterval]}`, run: () => this.setTimeframe(this.anchor!.originInterval) });
-          actions.push({ label: 'Новая база', run: () => this.startAnchorPick() });
+            actions.push({ label: this.t('notice.backTo', { interval: INTERVAL_LABEL[this.anchor.originInterval] }), run: () => this.setTimeframe(this.anchor!.originInterval) });
+          actions.push({ label: this.t('notice.newBase'), run: () => this.startAnchorPick() });
           this.notify({
             id: 'anchor',
             tone: loading ? 'info' : 'warn',
             text: loading
-              ? 'База раньше загруженной истории — догружаю…'
+              ? this.t('notice.anchorLoading')
               : beforeHistory
-                ? `База (${where}) раньше доступной истории ${INTERVAL_LABEL[this.interval]}: данные начинаются с ${this.fmt.barTime(first, this.interval)}. Показаны абсолютные цены; база сохранена.`
-                : `Нет общей базы на ${where}${missing.length ? ` (нет бара: ${missing.join(', ')})` : ''}. Будущие котировки не используются.`,
+                ? this.t('notice.anchorBeforeHistory', { where, interval: INTERVAL_LABEL[this.interval], first: this.fmt.barTime(first, this.interval) })
+                : this.t('notice.anchorNoCommon', { where, missing: missing.join(', ') }),
             actions,
           });
-          if (loading) {
+          // a page already in flight resolves the anchor again when it lands; starting another
+          // coverage loop now would get `false` from loadMore at once and re-enter here in a tight loop
+          if (loading && !this.loadingMore) {
             const gen = this.gen;
             void this.ensureCovered(r.barT, gen).then(() => gen === this.gen && this.resolveAnchorState());
           }
@@ -994,7 +1588,10 @@ export class TideChart {
     ];
     this.compareSymbols.forEach((s, k) => {
       const cb = this.compare.get(s)?.bars ?? [];
-      const base = st.bases[k + 1];
+      // by symbol: a comparison still loading has no base yet (and must not borrow a neighbour's)
+      const at = st.symbols ? st.symbols.indexOf(s) : k + 1;
+      if (at < 1) return;
+      const base = st.bases[at];
       out.push({
         label: s,
         valueAt: (i) => {
@@ -1033,43 +1630,158 @@ export class TideChart {
       this.invalidate();
       return;
     }
+    // events of the previous instrument must not stay on screen (markers, counts) while loading
+    if (this.events.some((e) => e.symbol !== symbol)) {
+      this.events = [];
+      this.eventIssues = [];
+      this.eventContext = {};
+      this.metricsCache.clear();
+    }
+    this.eventsLoading = true;
+    if (this.popoverKind === 'events') this.renderPopover();
     const ac = this.res.request();
     try {
-      const evs = this.hostEvents ? this.hostEvents.filter((e) => e.symbol === symbol) : await this.source.loadEvents(symbol, ac.signal);
+      const types = this.eventTypes;
+      let resp: EventsResponse;
+      if (this.hostEvents) resp = { events: this.hostEvents.filter((e) => e.symbol === symbol && types.includes(e.type)), issues: [] };
+      else resp = await this.source.loadEvents(symbol, ac.signal, types);
       if (gen !== this.eventsGen || symbol !== this.symbol) return void this.staleIgnored++;
-      this.events = evs.sort((a, b) => (a.date < b.date ? -1 : 1));
-      const st = new SeriesStore(symbol, '1day');
-      let r = await this.source.loadHistory({ symbol, interval: '1day', limit: 5000 }, ac.signal);
-      if (gen !== this.eventsGen) return void this.staleIgnored++;
-      st.mergeHistory(r.bars, true);
-      // page back only as far as the oldest event needs (base session + a margin), not the whole history
-      const need = this.events.length ? this.cal.shiftTradingDays(dateKey(this.events[0].date), -15) : Infinity;
-      let guard = 0;
-      while (!r.earliestReached && st.length && st.bars[0].t > need && guard++ < 10) {
-        r = await this.source.loadHistory({ symbol, interval: '1day', limit: 5000, endBefore: st.bars[0].t }, ac.signal);
-        if (gen !== this.eventsGen) return void this.staleIgnored++;
-        st.mergeHistory(r.bars, true);
-      }
+      // revenue: match each earnings release to the fiscal quarter it reports (engine rule)
+      const stmts = resp.context?.statements ?? [];
+      const evs = resp.events.map((e) =>
+        e.type === 'earnings' && e.figures && stmts.length ? { ...e, figures: { ...e.figures, statement: matchStatement(e.date, stmts) } } : e,
+      );
+      this.events = evs.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+      this.eventIssues = resp.issues;
+      this.eventContext = resp.context ?? {};
+      this.metricsCache.clear();
+      // daily prices back to the oldest event, plus the σ window before it
+      const need = this.events.length ? this.cal.shiftTradingDays(dateKey(this.events[0].date), -(ENGINE_DEFAULTS.volWindow + 20)) : Infinity;
+      // Daily bars come from the same bounded history cache as the chart (shared Bar objects, no
+      // second copy): the chart's own daily series is reused as is, a cached series is extended,
+      // and what was loaded here is written back, so opening 1D later is instant.
+      const cache = this.runtime?.cache ?? null;
+      const load = (req: HistoryRequest) => (this.runtime ? this.runtime.loader.load(req, ac.signal) : this.source!.loadHistory(req, ac.signal));
+      const loadDaily = async (sym: string): Promise<SeriesStore> => {
+        const own = sym === this.symbol && this.interval === '1day' ? this.primary : null;
+        if (own && own.length && (own.earliestReached || own.bars[0].t <= need)) return own;
+        let st = new SeriesStore(sym, '1day');
+        const hit = cache?.get(sym, '1day', this.source!.now()) ?? null;
+        let earliest = false;
+        if (hit) {
+          st.mergeHistory(hit.entry.bars, true);
+          earliest = hit.entry.earliestReached;
+        }
+        let fetchedAt: number | undefined;
+        let asOf: number | null | undefined;
+        if (!hit?.fresh) {
+          const r = await load({ symbol: sym, interval: '1day', limit: 5000, priority: 'background' });
+          if (hit && !continuousWith(st.bars, r.bars)) {
+            st = new SeriesStore(sym, '1day');
+            earliest = false;
+          }
+          st.mergeHistory(r.bars, true);
+          earliest = earliest || r.earliestReached;
+          fetchedAt = r.fetchedAt;
+          asOf = r.asOf;
+        }
+        let guard = 0;
+        while (!earliest && st.length && st.bars[0].t > need && guard++ < 10) {
+          const r = await load({ symbol: sym, interval: '1day', limit: 5000, endBefore: st.bars[0].t, priority: 'background' });
+          if (gen !== this.eventsGen) break;
+          st.mergeHistory(r.bars, true);
+          earliest = r.earliestReached;
+        }
+        if (st.length) cache?.put(sym, '1day', { bars: st.bars, earliestReached: earliest, fetchedAt, asOf });
+        return st;
+      };
+      // benchmark for "above the market": SPY for stocks (not for SPY itself, not for crypto)
+      const inst = this.instruments.find((i) => i.symbol === symbol);
+      const bench = inst?.kind === 'equity' && symbol !== BENCHMARK && this.instruments.some((i) => i.symbol === BENCHMARK) ? BENCHMARK : null;
+      const [st, bst] = await Promise.all([loadDaily(symbol), bench && this.events.length ? loadDaily(bench).catch(() => null) : Promise.resolve(null)]);
+      if (gen !== this.eventsGen || symbol !== this.symbol) return void this.staleIgnored++;
       this.eventDaily = st;
+      this.benchDaily = bst;
+      // the published calendar covers recent years only; older events align on sessions seen in history
+      this.eventCalendar = calendarOf(extendWithHistory(this.cal.spec, (bst ?? st).bars.map((b) => b.t)));
+      this.benchSymbol = bst ? bench : null;
+      this.metricsCache.clear();
       this.dismiss('events');
-      if (!this.events.length) this.notify({ id: 'events', tone: 'info', text: `Для ${symbol} нет событий earnings в источнике.` });
+      if (!this.events.length) this.notify({ id: 'events', tone: 'info', text: this.t('notice.eventsNone', { symbol }) });
+      if (this.eventIssues.length)
+        this.notify({
+          id: 'events-partial',
+          tone: 'warn',
+          text: this.t('notice.eventsNotLoaded', { list: this.eventIssues.map((i) => `${this.t(`typeLower.${i.type}`)} — ${this.issueText(i)}`).join('; ') }),
+        });
+      else this.dismiss('events-partial');
     } catch (e) {
       if (gen !== this.eventsGen || (e instanceof DataError && e.kind === 'aborted')) return;
       this.notify({
         id: 'events',
         tone: 'error',
-        text: `События не загружены: ${(e as Error).message}`,
-        actions: [{ label: 'Повторить', run: () => void this.loadEventDaily() }],
+        text: this.t('notice.eventsFailed', { reason: this.userMessage(e) }),
+        actions: [{ label: this.t('common.retry'), run: () => void this.loadEventDaily() }],
       });
     } finally {
       this.res.done(ac);
+      if (gen === this.eventsGen) {
+        this.eventsLoading = false;
+        if (this.popoverKind === 'events') this.renderPopover();
+      }
     }
     this.invalidate();
   }
 
-  /** "Q3 FY26 · 2026-10-29" when the source labels the event, otherwise just the date. */
-  private eventName(e: MarketEvent): string {
-    return e.label && e.label !== e.date ? `${e.label} · ${e.date}` : e.date;
+  /** Plain-language description of an event with its reported figures and the price reaction. */
+  private eventStory(e: MarketEvent): EventStory {
+    const m = this.metricsOf(e);
+    return describeEvent(e, {
+      name: this.instruments.find((i) => i.symbol === e.symbol)?.name ?? e.symbol,
+      daily: this.eventDaily?.bars ?? [],
+      dailyLoaded: this.eventDaily !== null,
+      cal: this.evCal(),
+      fmt: this.fmt,
+      t: this.t,
+      priceDecimals: this.priceDecimals(),
+      metrics: m.ok ? m.m : null,
+      context: this.eventContext,
+    });
+  }
+
+  private evCal(): SessionCalendar {
+    return this.eventCalendar ?? this.cal;
+  }
+
+  /** Engine metrics of an event, cached until the daily data or the benchmark change. */
+  private metricsOf(e: MarketEvent): MetricsResult {
+    const daily = this.eventDaily?.bars ?? [];
+    const key = `${daily.length}|${daily[daily.length - 1]?.t ?? 0}|${this.benchDaily?.length ?? 0}`;
+    if (key !== this.metricsKey) {
+      this.metricsCache.clear();
+      this.metricsKey = key;
+    }
+    let r = this.metricsCache.get(e.id);
+    if (!r) {
+      r = eventMetrics(e, daily, this.evCal(), {
+        bench: this.benchDaily && this.benchSymbol ? { symbol: this.benchSymbol, bars: this.benchDaily.bars } : null,
+        all: this.events,
+      });
+      this.metricsCache.set(e.id, r);
+    }
+    return r;
+  }
+
+  /** Direction colour of an event marker. */
+  private eventTone(e: MarketEvent): 'up' | 'down' | null {
+    const d = e.details;
+    if (e.type === 'earnings') {
+      const s = epsSurprise(e.figures);
+      return s?.verdict === 'beat' ? 'up' : s?.verdict === 'miss' ? 'down' : null;
+    }
+    if (d?.kind === 'analyst') return d.direction === 'up' ? 'up' : d.direction === 'down' ? 'down' : null;
+    if (d?.kind === 'insider') return d.side === 'buy' ? 'up' : d.side === 'sell' ? 'down' : null;
+    return null;
   }
 
   private eventIndex(ev: MarketEvent): number {
@@ -1093,13 +1805,31 @@ export class TideChart {
 
   private eventMarks(): EventMark[] {
     if (!this.eventsEnabled) return [];
-    const out: EventMark[] = [];
+    const byIndex = new Map<number, MarketEvent[]>();
     for (const e of this.events) {
+      if (!this.eventTypes.includes(e.type)) continue;
       const index = this.eventIndex(e);
       if (index < 0) continue;
-      out.push({ index, id: e.id, selected: e.id === this.openEventId || this.ecIds.includes(e.id), excluded: !alignEvent(e, this.cal).ok });
+      const list = byIndex.get(index) ?? [];
+      list.push(e);
+      byIndex.set(index, list);
     }
-    return out;
+    const out: EventMark[] = [];
+    for (const [index, list] of byIndex) {
+      list.sort((x, y) => TYPE_PRIORITY.indexOf(x.type) - TYPE_PRIORITY.indexOf(y.type));
+      const open = list.find((e) => e.id === this.openEventId);
+      const main = open ?? list[0];
+      out.push({
+        index,
+        id: main.id,
+        ids: list.map((e) => e.id),
+        letter: TYPE_LETTER[main.type],
+        tone: this.eventTone(main),
+        selected: list.some((e) => e.id === this.openEventId || this.ecIds.includes(e.id)),
+        excluded: !alignEvent(main, this.evCal()).ok,
+      });
+    }
+    return out.sort((x, y) => x.index - y.index);
   }
 
   private openEvent(id: string | null): void {
@@ -1115,15 +1845,15 @@ export class TideChart {
     const ev = this.events.find((e) => e.id === id);
     if (!ev) return;
     const prev = previousEvents(this.events, ev)
-      .filter((e) => alignEvent(e, this.cal).ok)
+      .filter((e) => alignEvent(e, this.evCal()).ok)
       .slice(0, 2);
     this.ecIds = [ev.id, ...prev.map((e) => e.id)];
     this.ecOpen = true;
-    this.ecHoverK = 0;
+    this.ecPanel.resetHover(0);
     this.emitEc();
     this.commit();
     this.invalidate();
-    queueMicrotask(() => this.el.ecCanvasWrap?.focus());
+    queueMicrotask(() => this.ecPanel.focus());
   }
 
   private trajectories(): { ev: MarketEvent; tr: Trajectory }[] {
@@ -1131,16 +1861,16 @@ export class TideChart {
     return this.ecIds
       .map((id) => this.events.find((e) => e.id === id))
       .filter((e): e is MarketEvent => Boolean(e))
-      .map((ev) => ({ ev, tr: eventTrajectory(ev, daily, this.cal, this.ecWindow) }));
+      .map((ev) => ({ ev, tr: eventTrajectory(ev, daily, this.evCal(), this.ecWindow) }));
   }
 
   private jumpToEvent(id: string): void {
     const ev = this.events.find((e) => e.id === id);
     if (!ev) return;
-    const a = alignEvent(ev, this.cal);
+    const a = alignEvent(ev, this.evCal());
     const center = a.ok ? a.react : dateKey(ev.date);
-    const from = this.cal.shiftTradingDays(center, -20);
-    const to = this.cal.shiftTradingDays(center, 20);
+    const from = this.evCal().shiftTradingDays(center, -20);
+    const to = this.evCal().shiftTradingDays(center, 20);
     this.ecOpen = false;
     this.openEventId = id;
     this.pushViewHistory();
@@ -1205,10 +1935,55 @@ export class TideChart {
     }
     this.ts.width = this.layout.plotW;
     if (!bars.length) return;
+    // ADR-0018: a window without bars is a closed market (show the last session before it) or
+    // data missing while the market was open (show the nearest earlier data and say so) —
+    // never the next session's bars (look-ahead) and never a silent "no data"
+    const p = isReceiptInterval(this.interval) ? null : resolveRange(bars, from, to, this.interval, this.cal);
+    if (p && (p.kind === 'market-closed' || p.kind === 'missing' || p.kind === 'unknown-session')) {
+      const at = p.kind === 'market-closed' ? p.index : Math.max(0, p.earlierIndex);
+      this.ts.setVisibleIndices(Math.max(0, at - this.defaultBars() + 1), at, 3);
+      this.followLive = false;
+      this.reportPresence('view', to, p.kind === 'market-closed' ? p.barT : bars[at].t, p.kind, p.kind === 'missing' ? p.expectedT : null);
+      return;
+    }
+    if (p) this.dismiss('presence-view');
     const i0 = Math.min(bars.length - 1, lowerBound(bars, from));
     const i1 = Math.max(i0, indexAtOrBefore(bars, to));
     this.ts.setVisibleIndices(i0, i1);
     this.followLive = false;
+  }
+
+  /**
+   * ADR-0018: tell the person (and the host, via `dataPresence`) why the chart shows another time
+   * than the one asked for. Closed market → neutral, transient; data missing while the market was
+   * open → a warning that stays, with a retry: never papered over.
+   */
+  private reportPresence(
+    target: 'view' | 'anchor',
+    requested: number,
+    resolved: number | null,
+    reason: DataPresenceReason,
+    expected: number | null,
+    offer?: { label: string; run: () => void },
+  ): void {
+    const info: TideEventMap['dataPresence'] = { target, interval: this.interval, requested, resolved, reason, expected };
+    this.lastPresence = info;
+    this.emit('dataPresence', info);
+    const when = this.fmt.barTime(requested, this.interval);
+    const shown = resolved === null ? '' : this.closeLabel(resolved);
+    const id = `presence-${target}`;
+    if (reason === 'market-closed') {
+      this.notify({ id, tone: 'info', text: this.t(`presence.${target}.closed`, { when, close: shown }), ttlMs: 10_000 });
+    } else if (reason === 'unknown-session') {
+      this.notify({ id, tone: 'info', text: this.t(`presence.${target}.unknown`, { when, shown }), ttlMs: 10_000 });
+    } else {
+      this.notify({
+        id,
+        tone: 'warn',
+        text: this.t(`presence.${target}.missing`, { when, expected: expected === null ? when : this.fmt.barTime(expected, this.interval), shown }),
+        actions: [...(offer ? [offer] : []), { label: this.t('common.retry'), run: () => void this.loadSeries(this.currentViewport()) }],
+      });
+    }
   }
 
   private currentViewport(): ViewportSnapshot | null {
@@ -1280,7 +2055,7 @@ export class TideChart {
     if (ok) this.emit('persistence', { status: 'saved', bytes: this.store.lastBytes });
     else {
       this.emit('persistence', { status: 'failed', detail: this.store.lastError ?? 'unavailable' });
-      this.notify({ id: 'persist', tone: 'warn', text: 'Состояние исследования не сохранено на устройстве (хранилище недоступно). Работа продолжается в памяти.' });
+      this.notify({ id: 'persist', tone: 'warn', text: this.t('notice.persistNotSaved') });
     }
   }
 
@@ -1294,6 +2069,7 @@ export class TideChart {
     this.ecIds = s.events.compareIds;
     this.ecWindow = s.events.window;
     this.ecOpen = s.events.panelOpen && s.events.compareIds.length > 0;
+    this.eventTypes = [...s.events.types];
     this.panels = { ...s.panels };
     this.revision = s.revision;
   }
@@ -1346,10 +2122,16 @@ export class TideChart {
   }
 
   // =================================================================== rendering
+  /** Everything changed (theme, DPR, external request): all layers and the DOM chrome. */
   invalidate(): void {
-    this.dirtyBase = true;
-    this.dirtyOverlay = true;
+    this.inv.mark('surface');
     this.dirtyUi = true;
+    this.schedule();
+  }
+
+  /** Invalidate only the layers that depend on `cause` (see CAUSE_LAYERS in view/renderer.ts). */
+  private invalidateLayers(cause: InvalidationCause): void {
+    this.inv.mark(cause);
     this.schedule();
   }
 
@@ -1364,13 +2146,33 @@ export class TideChart {
   private flush(): void {
     if (this.destroyed) return;
     try {
-      if (this.dirtyBase) this.renderBase();
-      if (this.dirtyOverlay || this.dirtyBase) this.renderOverlay();
+      if (this.inv.pending) this.renderChart();
       if (this.dirtyUi) this.renderUi();
     } catch (e) {
       this.recordError('render', (e as Error).message);
     }
-    this.dirtyBase = this.dirtyOverlay = this.dirtyUi = false;
+    this.dirtyUi = false;
+  }
+
+  /** Whether the primary series reports volume at all (crypto/forex from Twelve Data do not). */
+  private volumeCache = { store: null as SeriesStore | null, len: -1, known: true };
+  private volumeKnown(): boolean {
+    const c = this.volumeCache;
+    const st = this.primary;
+    if (c.store !== st || c.len !== st.length) {
+      // a series is "without volume" only when no loaded bar has one; any known value keeps the pane
+      c.known = st.length === 0 || st.bars.some((b) => b.v !== null);
+      c.store = st;
+      c.len = st.length;
+    }
+    return c.known;
+  }
+
+  /** Characters of the widest price-axis label to expect (digit count can grow by one within the view). */
+  private axisLabelChars(): number {
+    if (this.mode() === 'percent') return 9; // "+123,45 %"
+    const last = this.primary.last()?.c ?? 100;
+    return Math.max(6, this.fmt.price(Math.abs(last) * 1.5, this.priceDecimals()).length);
   }
 
   private priceDecimals(): number {
@@ -1378,73 +2180,146 @@ export class TideChart {
     return last >= 1000 ? 2 : last >= 1 ? 2 : 4;
   }
 
-  private renderBase(): void {
-    if (this.width <= 0 || this.height <= 0) return;
-    this.renders++;
-    const L = (this.layout = computeLayout(this.width, this.height, this.panels.volume && this.opts.features?.volume !== false, this.eventsEnabled));
+  private surfaceSize = '';
+
+  /** Resolve shared geometry once, escalate if it moved, then draw exactly the dirty layers. */
+  private renderChart(): void {
+    if (this.width <= 0 || this.height <= 0) {
+      this.inv.take();
+      return;
+    }
+    const size = `${this.width}x${this.height}@${this.dpr}`;
+    if (size !== this.surfaceSize) {
+      this.surfaceSize = size;
+      this.renderer.resize(this.width, this.height, this.dpr);
+      this.inv.mark('surface');
+    }
+    if (this.inv.has('indicators')) this.studiesUi.controller.sync(this.primary.bars, `${this.symbol}|${this.interval}`);
+    const L = (this.layout = computeLayout(
+      this.width,
+      this.height,
+      this.panels.volume && this.opts.features?.volume !== false && this.volumeKnown(),
+      this.eventsEnabled,
+      this.studiesUi.controller.paneCount(),
+      priceAxisWidth(this.axisLabelChars()),
+    ));
     this.ts.width = L.plotW;
     if (this.primary.length) this.ts.clampTo(this.primary.length);
     this.ps.top = L.priceTop;
     this.ps.height = L.priceH;
     const mode = this.mode();
     const lines = mode === 'percent' ? this.lines() : [];
-    const range = autoscale({ bars: this.primary.bars, ts: this.ts, mode, lines, chartType: this.chartType });
-    this.ps.setRange(range);
-    const ctx = setupCanvas(this.base, this.width, this.height, this.dpr);
-    const gaps: GapMark[] = this.gaps.map((g) => ({ after: indexAtOrBefore(this.primary.bars, g.from), count: g.count }));
-    for (const r of this.repaired) gaps.push({ after: indexAtOrBefore(this.primary.bars, r.from) - 0, count: r.count, repaired: true });
-    const anchorIndex = this.anchorState?.barT !== null && this.anchorState?.barT !== undefined ? indexOfTime(this.primary.bars, this.anchorState.barT) : null;
-    const frame: ChartFrame = {
+    let range = autoscale({ bars: this.primary.bars, ts: this.ts, mode, lines, chartType: this.chartType });
+    if (mode === 'price' && this.primary.length) {
+      const vr = this.ts.visibleRange();
+      range = { ...range, ...this.studiesUi.controller.widen(range, Math.max(0, vr.from), Math.min(this.primary.length, vr.to)) };
+    }
+    if (this.manualPrice && this.manualPriceKey !== this.priceScaleKey()) this.manualPrice = null;
+    if (this.manualPrice) this.ps.setRange(this.manualPrice, 0);
+    else this.ps.setRange(range);
+    const bars = this.primary.bars;
+    // a 'tail' or 'pointer' frame must never draw against moved scales/ticks: escalate
+    const key = geometryKey({
+      width: this.width,
+      height: this.height,
+      dpr: this.dpr,
+      plotW: L.plotW,
+      priceTop: L.priceTop,
+      priceH: L.priceH,
+      volH: L.volH,
+      eventH: L.eventH,
+      priceMin: this.ps.min,
+      priceMax: this.ps.max,
+      barSpacing: this.ts.barSpacing,
+      x0: this.ts.indexToX(0),
+      barCount: bars.length,
+      firstT: bars[0]?.t ?? null,
+      mode,
+      chartType: this.chartType,
+    });
+    if (key !== this.lastGeometry) {
+      this.lastGeometry = key;
+      this.inv.mark('viewport');
+    }
+    const inv = this.inv.take();
+    const gaps: GapMark[] = this.gaps.map((g) => ({ after: indexAtOrBefore(bars, g.from), count: g.count }));
+    const anchorIndex = this.anchorState?.barT !== null && this.anchorState?.barT !== undefined ? indexOfTime(bars, this.anchorState.barT) : null;
+    const chart: ChartFrame = {
+      zone: this.cal.zone,
       layout: L,
       dpr: this.dpr,
       theme: this.theme,
       fmt: this.fmt,
       interval: this.interval,
       chartType: this.chartType,
-      bars: this.primary.bars,
+      bars,
       ts: this.ts,
       ps: this.ps,
       mode,
       lines,
       volume: L.volH > 0,
-      gaps: gaps.filter((g) => !g.repaired),
+      gaps,
       events: this.eventMarks(),
+      signals: this.signals.marks(this.symbol, bars, this.interval, this.cal),
+      studies: this.studiesUi.controller.frame(),
       anchorIndex: anchorIndex !== null && anchorIndex >= 0 ? anchorIndex : null,
-      anchorLabel: this.anchorState?.ok ? 'База' : null,
+      anchorLabel: this.anchorState?.ok ? this.t('chart.anchorLabel') : null,
       showLastPrice: true,
       loadingLeft: this.loadingMore,
+      edgeLabels: { loading: this.t('canvas.loadingHistory'), start: this.t('canvas.historyStart') },
       historyStart: this.primary.earliestReached,
       priceDecimals: this.priceDecimals(),
-      watermark: this.primary.length === 0 ? (this.dataState === 'loading' ? 'Загрузка…' : this.dataState === 'error' ? 'Нет данных' : 'Нет данных в этом диапазоне') : null,
+      fade: this.fadeFrame(bars),
+      watermark: bars.length === 0 ? this.emptyWatermark() : null,
     };
-    drawChart(ctx, frame);
-    if (this.panels.overview && this.opts.features?.overview !== false) this.renderOverview();
-    if (this.ecOpen) this.renderEc();
+    const c = this.crosshair;
+    const bar = c ? bars[c.index] : undefined;
+    const frame: Canvas2DFrame = {
+      chart,
+      crosshair: {
+        layout: L,
+        dpr: this.dpr,
+        theme: this.theme,
+        fmt: this.fmt,
+        interval: this.interval,
+        ts: this.ts,
+        ps: this.ps,
+        mode,
+        index: c && bar ? c.index : null,
+        y: c?.y ?? null,
+        barT: bar?.t ?? null,
+        pinned: c?.pinned ?? false,
+        priceDecimals: this.priceDecimals(),
+        pickingAnchor: this.pickingAnchor,
+      },
+    };
+    const t0 = performance.now();
+    const stats = this.renderer.render(frame, inv);
+    this.frameTiming.push(performance.now() - t0);
+    for (const l of stats.layers) this.layerTiming[l].push(stats.ms[l] ?? 0);
+    if (stats.partial.length) this.partialFrames++;
+    const chartDrawn = stats.layers.some((l) => l !== 'crosshair');
+    if (chartDrawn) {
+      this.renders++;
+      this.loadTimer.frame(this.gen, this.primary.length > 0);
+      if (this.panels.overview && this.opts.features?.overview !== false) this.renderOverview();
+      if (this.ecOpen) this.renderEc();
+    }
+    if (stats.layers.includes('crosshair')) this.overlayRenders++;
+    // legend values follow the bar under the crosshair, which a tail update may have changed
+    if (stats.layers.length) this.renderLegend();
   }
 
-  private renderOverlay(): void {
-    if (this.width <= 0 || this.height <= 0) return;
-    this.overlayRenders++;
-    const ctx = setupCanvas(this.overlay, this.width, this.height, this.dpr);
-    const c = this.crosshair;
-    const bar = c ? this.primary.bars[c.index] : undefined;
-    drawCrosshair(ctx, {
-      layout: this.layout,
-      dpr: this.dpr,
-      theme: this.theme,
-      fmt: this.fmt,
-      interval: this.interval,
-      ts: this.ts,
-      ps: this.ps,
-      mode: this.mode(),
-      index: c && bar ? c.index : null,
-      y: c?.y ?? null,
-      barT: bar?.t ?? null,
-      pinned: c?.pinned ?? false,
-      priceDecimals: this.priceDecimals(),
-      pickingAnchor: this.pickingAnchor,
-    });
-    this.renderLegend();
+  /** Render diagnostics: per-layer counts/percentiles and surface memory (no per-pixel data). */
+  private renderDiagnostics() {
+    return {
+      renderer: this.renderer.capabilities.id,
+      surfaces: this.renderer.capabilities.surfaces.length,
+      backingBytes: this.renderer.backingBytes(),
+      frame: this.frameTiming.summary(),
+      partialFrames: this.partialFrames,
+      layers: Object.fromEntries(LAYERS.map((l) => [l, this.layerTiming[l].summary()])) as Record<LayerId, ReturnType<DurationRing['summary']>>,
+    };
   }
 
   private renderOverview(): void {
@@ -1460,30 +2335,43 @@ export class TideChart {
   // =================================================================== DOM building
   private buildDom(): void {
     const e = this.el;
-    e.symbol = h('select', { class: 'tide-select tide-symbol', 'aria-label': 'Инструмент' });
+    e.symbol = h('select', { class: 'tide-select tide-symbol', 'aria-label': this.t('ui.instrument') });
+    const tb = this.opts.ui?.toolbar ?? {};
+    if (this.source?.searchInstruments && tb.search !== false) {
+      const src = this.source;
+      this.searchUi = new SymbolSearch({
+        res: this.res,
+        search: (q, signal) => src.searchInstruments!(q, signal),
+        onPick: (m) => this.pickInstrument(m),
+        known: () => new Set(this.instruments.map((i) => i.symbol)),
+        t: this.t,
+        describeError: (e) => this.userMessage(e),
+      });
+    }
     e.quote = h('div', { class: 'tide-quote', 'aria-live': 'off' });
-    e.intervals = h('div', { class: 'tide-seg', role: 'radiogroup', 'aria-label': 'Интервал свечи' });
-    for (const i of INTERVALS) {
+    e.intervals = h('div', { class: 'tide-seg tide-intervals', role: 'radiogroup', 'aria-label': this.t('ui.interval') });
+    for (const i of this.offeredIntervals()) {
       e.intervals.append(h('button', { class: 'tide-seg-btn', role: 'radio', 'data-interval': i, 'aria-checked': 'false', type: 'button' }, INTERVAL_LABEL[i]));
     }
-    e.intervalSelect = h('select', { class: 'tide-select tide-interval-select', 'aria-label': 'Интервал свечи' });
-    for (const i of INTERVALS) e.intervalSelect.append(h('option', { value: i }, INTERVAL_LABEL[i]));
-    e.chartType = h('button', { class: 'tide-btn tide-icon-btn', type: 'button', 'aria-label': 'Тип графика', title: 'Свечи / линия' });
-    e.compareBtn = h('button', { class: 'tide-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, 'Compare');
-    e.eventsBtn = h('button', { class: 'tide-btn', type: 'button', 'aria-pressed': 'false' }, 'Events');
+    e.intervalSelect = h('select', { class: 'tide-select tide-interval-select', 'aria-label': this.t('ui.interval') });
+    for (const i of this.offeredIntervals()) e.intervalSelect.append(h('option', { value: i }, INTERVAL_LABEL[i]));
+    e.chartType = h('button', { class: 'tide-btn tide-icon-btn', type: 'button', 'aria-label': this.t('ui.chartType'), title: this.t('ui.chartTypeTitle') });
+    e.compareBtn = h('button', { class: 'tide-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, this.t('ui.compare'));
+    e.eventsBtn = h('button', { class: 'tide-btn', type: 'button', 'aria-pressed': 'false' }, this.t('ui.events'));
+    e.studiesBtn = h('button', { class: 'tide-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, this.t('studies.button'));
     e.status = h('div', { class: 'tide-status', role: 'status' });
-    e.moreBtn = h('button', { class: 'tide-btn tide-icon-btn', type: 'button', 'aria-label': 'Ещё', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, '⋯');
+    e.moreBtn = h('button', { class: 'tide-btn tide-icon-btn', type: 'button', 'aria-label': this.t('ui.more'), 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, '⋯');
     e.bar = h(
       'div',
       { class: 'tide-bar' },
-      h('div', { class: 'tide-bar-main' }, e.symbol, e.quote),
-      h('div', { class: 'tide-bar-tools' }, e.intervals, e.intervalSelect, e.chartType, e.compareBtn, e.eventsBtn, e.moreBtn),
+      h('div', { class: 'tide-bar-main' }, e.symbol, this.searchUi?.root ?? null, e.quote),
+      h('div', { class: 'tide-bar-tools' }, e.intervals, e.intervalSelect, e.chartType, e.compareBtn, e.eventsBtn, e.studiesBtn, e.moreBtn),
       e.status,
     );
     e.context = h('div', { class: 'tide-context' });
     e.legend = h('div', { class: 'tide-legend' });
     e.notices = h('div', { class: 'tide-notices', 'aria-live': 'polite' });
-    e.card = h('div', { class: 'tide-card', role: 'dialog', 'aria-label': 'Событие', hidden: true });
+    e.card = h('div', { class: 'tide-card', role: 'dialog', 'aria-label': this.t('ui.eventDialog'), hidden: true });
     e.popover = h('div', { class: 'tide-popover', role: 'dialog', hidden: true });
     e.stage = h(
       'div',
@@ -1491,24 +2379,37 @@ export class TideChart {
         class: 'tide-stage',
         tabindex: '0',
         role: 'group',
-        'aria-roledescription': 'финансовый график',
-        'aria-label': 'График. Стрелки — точки, Shift+стрелки — сдвиг, +/− — масштаб, A — база, E — события, Home — к последним, ? — клавиши',
+        'aria-roledescription': this.t('ui.chartRole'),
+        'aria-label': this.t('ui.chartLabel'),
       },
       this.base,
+      this.indicatorsCanvas,
+      this.scalesCanvas,
       this.overlay,
       e.legend,
       e.notices,
       e.card,
     );
-    e.ecCanvasWrap = h('div', { class: 'tide-ec-canvas-wrap', tabindex: '0', 'aria-label': 'Сравнение реакций: стрелки меняют сессию' }, this.ecCanvas);
-    e.ec = h('section', { class: 'tide-ec', hidden: true, 'aria-label': 'Сравнение реакций на события' });
+    e.ec = h('section', { class: 'tide-ec', hidden: true, 'aria-label': this.t('ui.ecSection') });
     e.overview = h('div', { class: 'tide-overview' }, this.ovCanvas);
-    e.backBtn = h('button', { class: 'tide-btn tide-small', type: 'button', title: 'Предыдущий вид (B)' }, '← Вид');
-    e.resetBtn = h('button', { class: 'tide-btn tide-small', type: 'button', title: 'К последним данным (Home)' }, 'К последним');
+    e.backBtn = h('button', { class: 'tide-btn tide-small', type: 'button', title: this.t('ui.backTitle') }, this.t('ui.back'));
+    e.resetBtn = h('button', { class: 'tide-btn tide-small', type: 'button', title: this.t('ui.latestTitle') }, this.t('ui.latest'));
     e.nav = h('div', { class: 'tide-nav' }, e.backBtn, e.overview, e.resetBtn);
     e.sr = h('div', { class: 'tide-sr', 'aria-live': 'polite' });
-    e.help = h('div', { class: 'tide-popover tide-help', role: 'dialog', 'aria-label': 'Клавиши', hidden: true });
-    this.root.append(e.bar, e.context, h('div', { class: 'tide-body' }, e.stage, e.ec), e.nav, e.popover, e.help, e.sr);
+    e.splash = h('div', { class: 'tide-splash', role: 'status', 'aria-label': this.t('ui.loadingData'), hidden: true });
+    e.stage.append(e.splash);
+    // "Auto" over the price axis: appears only after the person scaled prices by hand
+    e.priceAuto = h('button', { class: 'tide-btn tide-small tide-price-auto', type: 'button', title: this.t('priceScale.autoTitle'), hidden: true }, this.t('priceScale.auto'));
+    e.stage.append(e.priceAuto);
+    if (tb.chartType === false) e.chartType.hidden = true;
+    if (tb.more === false) e.moreBtn.hidden = true;
+    if (this.opts.diagnostics) {
+      this.diagPanel = new DiagnosticsPanel();
+      e.stage.append(this.diagPanel.root);
+    }
+    e.attribution = h('div', { class: 'tide-attribution', hidden: true });
+    e.help = h('div', { class: 'tide-popover tide-help', role: 'dialog', 'aria-label': this.t('ui.keys'), hidden: true });
+    this.root.append(e.bar, e.context, h('div', { class: 'tide-body' }, e.stage, e.ec), e.nav, e.attribution, e.popover, e.help, e.sr);
   }
 
   private attachPlatform(): void {
@@ -1545,18 +2446,25 @@ export class TideChart {
     r.listen(e.intervals, 'keydown', (ev: KeyboardEvent) => {
       if (ev.key !== 'ArrowRight' && ev.key !== 'ArrowLeft') return;
       ev.preventDefault();
-      const i = INTERVALS.indexOf(this.interval) + (ev.key === 'ArrowRight' ? 1 : -1);
-      const next = INTERVALS[(i + INTERVALS.length) % INTERVALS.length];
+      const list = this.offeredIntervals();
+      const i = list.indexOf(this.interval) + (ev.key === 'ArrowRight' ? 1 : -1);
+      const next = list[(i + list.length) % list.length];
       this.setTimeframe(next);
       (e.intervals.querySelector(`[data-interval="${next}"]`) as HTMLElement)?.focus();
     });
     r.listen(e.intervalSelect, 'change', () => this.setTimeframe((e.intervalSelect as HTMLSelectElement).value as Interval));
     r.listen(e.chartType, 'click', () => this.setChartType(this.chartType === 'candles' ? 'line' : 'candles'));
     r.listen(e.compareBtn, 'click', () => this.togglePopover('compare'));
-    r.listen(e.eventsBtn, 'click', () => this.toggleEvents());
+    r.listen(e.eventsBtn, 'click', () => this.togglePopover('events'));
+    r.listen(e.studiesBtn, 'click', () => this.togglePopover('studies'));
+    // "retry" after a lost connection: reload the context (cached bars stay on screen, the stream re-subscribes)
+    r.listen(e.status, 'click', (ev: Event) => {
+      if ((ev.target as HTMLElement).closest('[data-act-status="reconnect"]')) void this.loadSeries(this.currentViewport());
+    });
     r.listen(e.moreBtn, 'click', () => this.togglePopover('more'));
     r.listen(e.backBtn, 'click', () => this.back());
     r.listen(e.resetBtn, 'click', () => this.resetView());
+    r.listen(e.priceAuto, 'click', () => this.setPriceAuto());
     r.listen(e.notices, 'click', (ev: Event) => {
       const b = (ev.target as HTMLElement).closest('button[data-notice]') as HTMLElement | null;
       if (!b) return;
@@ -1566,18 +2474,59 @@ export class TideChart {
       if (idx >= 0) n.actions?.[idx]?.run();
       else this.dismiss(n.id);
     });
-    r.listen(e.card, 'click', (ev: Event) => this.onCardClick(ev));
+    this.card = new EventCard(
+      e.card,
+      this.t,
+      {
+        close: () => {
+          this.openEvent(null);
+          this.el.stage.focus();
+        },
+        compare: (id) => this.compareWithPrevious(id),
+        open: (id) => this.openEvent(id),
+      },
+      r,
+    );
     r.listen(e.popover, 'click', (ev: Event) => this.onPopoverClick(ev));
     r.listen(e.popover, 'change', (ev: Event) => this.onPopoverChange(ev));
-    r.listen(e.ec, 'click', (ev: Event) => this.onEcClick(ev));
-    r.listen(e.ec, 'change', (ev: Event) => this.onEcChange(ev));
+    const ecChanged = () => {
+      this.emitEc();
+      this.commit();
+      this.invalidate();
+    };
+    this.ecPanel = new EventComparePanel(
+      e.ec,
+      this.t,
+      {
+        close: () => {
+          this.ecOpen = false;
+          ecChanged();
+          this.el.eventsBtn.focus();
+        },
+        remove: (id) => {
+          this.ecIds = this.ecIds.filter((x) => x !== id);
+          if (!this.ecIds.length) this.ecOpen = false;
+          ecChanged();
+        },
+        jump: (id) => this.jumpToEvent(id),
+        add: (id) => {
+          this.ecIds = [...this.ecIds, id].slice(0, 4);
+          ecChanged();
+        },
+        setWindow: (w) => {
+          this.ecWindow = w;
+          ecChanged();
+        },
+      },
+      r,
+    );
     r.listen(e.help, 'click', (ev: Event) => {
       if ((ev.target as HTMLElement).closest('[data-close]')) this.closeLayer();
     });
     // outside click closes popovers
     r.listen(document, 'pointerdown', (ev: Event) => {
       const t = ev.target as Node;
-      if (!e.popover.hidden && !e.popover.contains(t) && t !== e.compareBtn && t !== e.moreBtn) this.closePopover(false);
+      if (!e.popover.hidden && !e.popover.contains(t) && t !== e.compareBtn && t !== e.moreBtn && t !== e.studiesBtn) this.closePopover(false);
     });
 
     // chart gestures
@@ -1593,8 +2542,14 @@ export class TideChart {
           this.schedule();
         }
       },
-      tap: (x, y, type) => this.onTap(x, y, type),
-      doubleTap: () => this.resetView(),
+      tap: (x, y, type) => {
+        if (this.priceAxisAt(x, y)) return;
+        this.onTap(x, y, type);
+      },
+      doubleTap: (x, y) => (this.priceAxisAt(x, y) ? this.setPriceAuto() : this.resetView()),
+      hitTest: (x, y) => (this.priceAxisAt(x, y) ? 'price-axis' : 'plot'),
+      scalePrice: (f, y) => this.scalePriceBy(f, y),
+      panPrice: (dy) => this.panPriceBy(dy),
       panBy: (dx) => {
         if (!this.primary.length) return;
         this.ts.pan(dx);
@@ -1653,23 +2608,6 @@ export class TideChart {
       this.commit();
     });
 
-    // event compare canvas
-    const ecPick = (ev: PointerEvent) => {
-      const rect = this.ecCanvas.getBoundingClientRect();
-      const g = eventGeom(rect.width, rect.height, Math.min(-1, this.ecWindow.pre), this.ecWindow.post);
-      this.ecHoverK = g.kAt(ev.clientX - rect.left);
-      this.renderEc();
-    };
-    r.listen(this.ecCanvas, 'pointermove', ecPick);
-    r.listen(this.ecCanvas, 'pointerdown', ecPick);
-    r.listen(e.ecCanvasWrap, 'keydown', (ev: KeyboardEvent) => {
-      if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
-        ev.preventDefault();
-        const k = (this.ecHoverK ?? 0) + (ev.key === 'ArrowRight' ? 1 : -1);
-        this.ecHoverK = Math.max(Math.min(-1, this.ecWindow.pre), Math.min(this.ecWindow.post, k));
-        this.renderEc();
-      }
-    });
   }
 
   private watchDpr(): void {
@@ -1683,6 +2621,7 @@ export class TideChart {
   }
 
   refreshTheme(): void {
+    this.studiesUi.syncColors();
     this.theme = readTheme(this.root);
     this.invalidate();
   }
@@ -1769,8 +2708,10 @@ export class TideChart {
   /** The session calendar and the time zone of every label follow the instrument. */
   private useCalendarOf(symbol: string): void {
     if (!this.source) return;
-    this.cal = new SessionCalendar(this.source.calendar(symbol));
-    this.fmt = makeFormatters(this.opts.locale ?? 'ru-RU', this.cal.timezone);
+    this.cal = calendarOf(this.source.calendar(symbol));
+    this.eventCalendar = null;
+    this.metricsCache.clear();
+    this.fmt = makeFormatters(this.i18n.formatLocale, this.cal.timezone, this.t);
   }
 
   /** Human label of the moment a bar closes: the date for daily/weekly bars, date + close time for intraday. */
@@ -1793,6 +2734,11 @@ export class TideChart {
 
   private onKey(ev: KeyboardEvent): void {
     if (ev.isComposing || isEditable(ev.target) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (ev.key === '/' && this.searchUi) {
+      ev.preventDefault();
+      this.searchUi.open();
+      return;
+    }
     if (!this.primary.length) return;
     const len = this.primary.length;
     const cur = this.crosshair?.index ?? Math.min(len - 1, this.ts.visibleRange().to - 1);
@@ -1870,7 +2816,9 @@ export class TideChart {
         this.updateFollow();
         this.maybeLoadMore();
         this.dirtyBase = true;
-        this.announce(this.legendText(target));
+        const mark = this.eventMarks().find((m) => m.index === target);
+        const evAt = mark ? this.events.find((e) => e.id === mark.id) : undefined;
+        this.announce(evAt ? this.t('ui.eventDetails', { story: this.eventStory(evAt).short }) : this.legendText(target));
         break;
       }
       case 'Enter': {
@@ -1931,9 +2879,9 @@ export class TideChart {
   }
 
   // =================================================================== UI rendering
-  private popoverKind: 'compare' | 'more' | 'help' | null = null;
+  private popoverKind: 'compare' | 'more' | 'help' | 'events' | 'studies' | null = null;
 
-  private togglePopover(kind: 'compare' | 'more' | 'help'): void {
+  private togglePopover(kind: 'compare' | 'more' | 'help' | 'events' | 'studies'): void {
     if (kind === 'help') {
       this.el.help.hidden = !this.el.help.hidden;
       if (!this.el.help.hidden) this.renderHelp();
@@ -1945,6 +2893,8 @@ export class TideChart {
     this.el.popover.dataset.kind = kind;
     this.el.compareBtn.setAttribute('aria-expanded', String(kind === 'compare'));
     this.el.moreBtn.setAttribute('aria-expanded', String(kind === 'more'));
+    this.el.eventsBtn.setAttribute('aria-expanded', String(kind === 'events'));
+    this.el.studiesBtn.setAttribute('aria-expanded', String(kind === 'studies'));
     this.renderPopover();
     (this.el.popover.querySelector('button, input, select') as HTMLElement | null)?.focus();
   }
@@ -1956,7 +2906,9 @@ export class TideChart {
     this.el.popover.hidden = true;
     this.el.compareBtn.setAttribute('aria-expanded', 'false');
     this.el.moreBtn.setAttribute('aria-expanded', 'false');
-    if (returnFocus) (was === 'compare' ? this.el.compareBtn : this.el.moreBtn).focus();
+    this.el.eventsBtn.setAttribute('aria-expanded', 'false');
+    this.el.studiesBtn.setAttribute('aria-expanded', 'false');
+    if (returnFocus) (was === 'compare' ? this.el.compareBtn : was === 'events' ? this.el.eventsBtn : was === 'studies' ? this.el.studiesBtn : this.el.moreBtn).focus();
   }
 
   private renderPopover(): void {
@@ -1966,9 +2918,15 @@ export class TideChart {
       const cands = (this.opts.compareCandidates ?? this.instruments.map((i) => i.symbol)).filter((s) => s !== this.symbol);
       const st = this.anchorState;
       p.append(
-        h('div', { class: 'tide-pop-title' }, 'Сравнение от закреплённой базы'),
-        h('p', { class: 'tide-pop-note' }, 'Ценовая доходность R = 100·(P / P', h('sub', {}, 'база'), ' − 1). Разница — в процентных пунктах. Не total return, не причинность.'),
-        h('div', { class: 'tide-pop-label' }, 'Инструменты'),
+        h('div', { class: 'tide-pop-title' }, this.t('compare.title')),
+        h('p', { class: 'tide-pop-note' }, this.t('compare.summary')),
+        h(
+          'details',
+          { class: 'tide-disclose' },
+          h('summary', {}, this.t('disclose.how')),
+          h('p', { class: 'tide-pop-note' }, this.t('compare.note1'), h('sub', {}, this.t('compare.noteBase')), this.t('compare.note2')),
+        ),
+        h('div', { class: 'tide-pop-label' }, this.t('compare.instruments')),
         ...cands.map((s) =>
           h(
             'label',
@@ -1978,45 +2936,65 @@ export class TideChart {
             h('span', { class: 'tide-muted' }, ` ${this.instruments.find((i) => i.symbol === s)?.name ?? ''}`),
           ),
         ),
-        h('div', { class: 'tide-pop-label' }, 'База'),
+        h('div', { class: 'tide-pop-label' }, this.t('compare.base')),
         h(
           'p',
           { class: 'tide-pop-note' },
           this.anchor
             ? st?.ok
-              ? `close ${this.closeLabel(st.barT!)}${st.shifted ? ' (общая допустимая)' : ''}`
-              : `не представима на ${INTERVAL_LABEL[this.interval]}: ${st?.detail ?? ''}`
-            : 'не выбрана',
+              ? `close ${this.closeLabel(st.barT!)}${st.shifted ? this.t('anchor.commonSuffix') : ''}`
+              : this.t('compare.baseNotRepresentable', { interval: INTERVAL_LABEL[this.interval], detail: st?.detail ?? '' })
+            : this.t('compare.baseNone'),
         ),
         h(
           'div',
           { class: 'tide-row' },
-          h('button', { class: 'tide-btn', type: 'button', 'data-act': 'pick' }, this.anchor ? 'Изменить базу' : 'Выбрать на графике'),
-          this.anchor ? h('button', { class: 'tide-btn', type: 'button', 'data-act': 'clear-anchor' }, 'Убрать базу') : null,
+          h('button', { class: 'tide-btn', type: 'button', 'data-act': 'pick' }, this.anchor ? this.t('compare.changeBase') : this.t('compare.pickOnChart')),
+          this.anchor ? h('button', { class: 'tide-btn', type: 'button', 'data-act': 'clear-anchor' }, this.t('compare.clearBase')) : null,
         ),
-        h('div', { class: 'tide-pop-label' }, 'Шкала'),
+        h('div', { class: 'tide-pop-label' }, this.t('compare.scale')),
         h(
           'div',
-          { class: 'tide-seg', role: 'radiogroup', 'aria-label': 'Шкала' },
-          h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-act': 'scale-percent', 'aria-checked': String(this.scale === 'percent'), disabled: !this.anchor }, '% от базы'),
-          h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-act': 'scale-price', 'aria-checked': String(this.scale === 'price') }, 'Цены'),
+          { class: 'tide-seg', role: 'radiogroup', 'aria-label': this.t('compare.scale') },
+          h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-act': 'scale-percent', 'aria-checked': String(this.scale === 'percent'), disabled: !this.anchor }, this.t('compare.scalePercent')),
+          h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-act': 'scale-price', 'aria-checked': String(this.scale === 'price') }, this.t('compare.scalePrice')),
+        ),
+      );
+    } else if (this.popoverKind === 'events') {
+      const counts = new Map<EventType, number>();
+      for (const e of this.events) counts.set(e.type, (counts.get(e.type) ?? 0) + 1);
+      p.append(
+        ...buildEventsMenu(
+          {
+            enabled: this.eventsEnabled,
+            types: this.eventTypes,
+            counts,
+            issues: new Map(this.eventIssues.map((i) => [i.type, i.reason])),
+            loading: this.eventsLoading,
+            instrumentKind: this.instruments.find((i) => i.symbol === this.symbol)?.kind,
+            bench: this.benchSymbol,
+          },
+          this.t,
         ),
       );
     } else if (this.popoverKind === 'more') {
       const theme = this.root.dataset.theme ?? 'auto';
       p.append(
-        h('div', { class: 'tide-pop-label' }, 'Тема'),
+        h('div', { class: 'tide-pop-label' }, this.t('more.theme')),
         h(
           'div',
-          { class: 'tide-seg', role: 'radiogroup', 'aria-label': 'Тема' },
+          { class: 'tide-seg', role: 'radiogroup', 'aria-label': this.t('more.theme') },
           ...(['auto', 'light', 'dark'] as const).map((t) =>
-            h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-theme-set': t, 'aria-checked': String(theme === t) }, t === 'auto' ? 'Авто' : t === 'light' ? 'Светлая' : 'Тёмная'),
+            h('button', { class: 'tide-seg-btn', type: 'button', role: 'radio', 'data-theme-set': t, 'aria-checked': String(theme === t) }, t === 'auto' ? this.t('more.themeAuto') : t === 'light' ? this.t('more.themeLight') : this.t('more.themeDark')),
           ),
         ),
-        h('label', { class: 'tide-check' }, h('input', { type: 'checkbox', 'data-panel': 'volume', checked: this.panels.volume }), ' Объём'),
-        h('label', { class: 'tide-check' }, h('input', { type: 'checkbox', 'data-panel': 'overview', checked: this.panels.overview }), ' Обзор истории'),
-        h('div', { class: 'tide-row' }, h('button', { class: 'tide-btn', type: 'button', 'data-act': 'help' }, 'Клавиши…')),
+        h('label', { class: 'tide-check' }, h('input', { type: 'checkbox', 'data-panel': 'volume', checked: this.panels.volume }), this.t('more.volume')),
+        h('label', { class: 'tide-check' }, h('input', { type: 'checkbox', 'data-panel': 'overview', checked: this.panels.overview }), this.t('more.overview')),
+        h('div', { class: 'tide-row' }, h('button', { class: 'tide-btn', type: 'button', 'data-act': 'help' }, this.t('more.keys'))),
       );
+      this.studiesUi.renderLook(p);
+    } else if (this.popoverKind === 'studies') {
+      this.studiesUi.renderIndicators(p);
     }
   }
 
@@ -2061,6 +3039,21 @@ export class TideChart {
 
   private onPopoverChange(ev: Event): void {
     const t = ev.target as HTMLInputElement;
+    if (t.dataset.evmaster) {
+      this.toggleEvents(t.checked);
+      this.renderPopover();
+      return;
+    }
+    if (t.dataset.evtype) {
+      const type = t.dataset.evtype as EventType;
+      this.eventTypes = EVENT_TYPES.filter((x) => (x === type ? t.checked : this.eventTypes.includes(x)));
+      if (this.openEventId && !this.events.some((e) => e.id === this.openEventId && this.eventTypes.includes(e.type))) this.openEventId = null;
+      this.commit();
+      if (this.eventsEnabled) void this.loadEventDaily().then(() => this.popoverKind === 'events' && this.renderPopover());
+      else this.toggleEvents(true);
+      this.invalidate();
+      return;
+    }
     if (t.dataset.cmp) {
       const s = t.dataset.cmp;
       const next = t.checked ? [...this.compareSymbols, s] : this.compareSymbols.filter((x) => x !== s);
@@ -2075,26 +3068,54 @@ export class TideChart {
 
   private renderHelp(): void {
     const rows: [string, string][] = [
-      ['← →', 'предыдущая / следующая свеча (закрепляет инспектор)'],
-      ['Shift + ← →', 'сдвиг на 10 свечей'],
-      ['+ / −', 'масштаб относительно выделенной точки'],
-      ['A', 'закрепить базу сравнения на выделенной свече'],
-      ['C', 'Compare'],
-      ['E', 'показать / скрыть события'],
-      ['[ / ]', 'предыдущее / следующее событие'],
-      ['Enter', 'открыть событие на выделенной свече'],
-      ['B', 'предыдущий вид'],
-      ['Home / 0', 'к последним данным'],
-      ['Esc', 'закрыть верхний слой / снять выделение'],
-      ['Колесо / щипок', 'масштаб у курсора; горизонтальный свайп — сдвиг'],
-      ['Двойной клик / тап', 'к последним данным'],
+      ['← →', this.t('help.arrows')],
+      ['Shift + ← →', this.t('help.shiftArrows')],
+      ['+ / −', this.t('help.zoom')],
+      ['A', this.t('help.anchor')],
+      ['C', this.t('help.compare')],
+      ['E', this.t('help.events')],
+      ['[ / ]', this.t('help.eventNav')],
+      ['Enter', this.t('help.enter')],
+      ['B', this.t('help.back')],
+      ['Home / 0', this.t('help.home')],
+      ['Esc', this.t('help.esc')],
+      [this.t('help.wheelKey'), this.t('help.wheel')],
+      [this.t('help.dblKey'), this.t('help.dbl')],
     ];
     clear(this.el.help);
     this.el.help.append(
-      h('div', { class: 'tide-pop-title' }, 'Клавиши (когда график в фокусе)'),
+      h('div', { class: 'tide-pop-title' }, this.t('help.title')),
       h('dl', { class: 'tide-keys' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      h('button', { class: 'tide-btn', type: 'button', 'data-close': '1' }, 'Закрыть'),
+      h('button', { class: 'tide-btn', type: 'button', 'data-close': '1' }, this.t('common.close')),
     );
+  }
+
+  /** Opens an instrument found by search: the source learns its exchange and calendar first. */
+  private pickInstrument(m: InstrumentMatch): void {
+    const { supported: _s, reason: _r, ...inst } = m;
+    this.source?.rememberInstrument?.(inst);
+    if (!this.instruments.some((i) => i.symbol === inst.symbol)) this.instruments = [...this.instruments, inst];
+    this.syncChrome();
+    this.setSeries(inst.symbol);
+    this.announce(this.t('ui.instrumentOpened', { symbol: inst.symbol, name: inst.name, exchange: inst.exchange }));
+  }
+
+  private async resolveMissing(symbols: string[]): Promise<void> {
+    const resolve = this.source?.resolveInstrument?.bind(this.source);
+    if (!resolve) return;
+    for (const s of symbols) {
+      if (this.instruments.some((i) => i.symbol === s)) continue;
+      const ac = this.res.request();
+      try {
+        const inst = await resolve(s, ac.signal);
+        if (inst && !this.instruments.some((i) => i.symbol === s)) this.instruments = [...this.instruments, inst];
+        if (inst && s === this.symbol) this.useCalendarOf(s);
+      } catch {
+        /* unknown or offline: the caller falls back to the first instrument and says so */
+      } finally {
+        this.res.done(ac);
+      }
+    }
   }
 
   private syncChrome(): void {
@@ -2103,7 +3124,7 @@ export class TideChart {
     const list = this.instruments.length ? this.instruments : [{ symbol: this.symbol, name: this.symbol } as Instrument];
     if (sel.options.length !== list.length || [...sel.options].some((o, i) => o.value !== list[i].symbol)) {
       clear(sel);
-      for (const i of list) sel.append(h('option', { value: i.symbol }, i.symbol));
+      for (const i of list) sel.append(h('option', { value: i.symbol, title: `${i.name} · ${i.exchange}` }, i.symbol));
     }
     sel.value = this.symbol;
     this.dirtyUi = true;
@@ -2121,17 +3142,20 @@ export class TideChart {
     (e.intervalSelect as HTMLSelectElement).value = this.interval;
     (e.symbol as HTMLSelectElement).value = this.symbol;
     setText(e.chartType, this.chartType === 'candles' ? '▮▯' : '╱');
-    e.chartType.setAttribute('aria-label', this.chartType === 'candles' ? 'Тип: свечи (переключить на линию)' : 'Тип: линия (переключить на свечи)');
-    e.compareBtn.classList.toggle('tide-on', this.compareSymbols.length > 0 || !!this.anchor);
-    setText(e.compareBtn, this.compareSymbols.length ? `Compare · ${this.compareSymbols.length}` : 'Compare');
+    e.chartType.setAttribute('aria-label', this.t(this.chartType === 'candles' ? 'ui.chartTypeCandles' : 'ui.chartTypeLine'));
+    e.compareBtn.classList.toggle('tide-on', this.compareSymbols.length > 0 || this.mode() === 'percent');
+    setText(e.compareBtn, this.compareSymbols.length ? this.t('ui.compareCount', { n: this.compareSymbols.length }) : this.t('ui.compare'));
     e.eventsBtn.setAttribute('aria-pressed', String(this.eventsEnabled));
     e.eventsBtn.classList.toggle('tide-on', this.eventsEnabled);
     if (this.opts.features?.compare === false) e.compareBtn.hidden = true;
     if (this.opts.features?.events === false) e.eventsBtn.hidden = true;
     e.backBtn.toggleAttribute('disabled', this.viewHistory.length === 0);
+    e.resetBtn.toggleAttribute('disabled', this.followLive && Math.abs(this.ts.visibleBarCount() - this.defaultBars()) < 1);
+    this.renderPriceAuto();
     e.nav.hidden = !(this.panels.overview && this.opts.features?.overview !== false);
     this.renderQuote();
     this.renderStatus();
+    this.renderAttribution();
     this.renderContext();
     this.renderNotices();
     this.renderCard();
@@ -2140,7 +3164,7 @@ export class TideChart {
     if (this.popoverKind === 'compare') {
       // keep anchor text fresh without stealing focus
       const note = e.popover.querySelectorAll('.tide-pop-note')[1];
-      if (note && this.anchorState?.ok) setText(note, `close ${this.closeLabel(this.anchorState.barT!)}${this.anchorState.shifted ? ' (общая допустимая)' : ''}`);
+      if (note && this.anchorState?.ok) setText(note, `close ${this.closeLabel(this.anchorState.barT!)}${this.anchorState.shifted ? this.t('anchor.commonSuffix') : ''}`);
     }
   }
 
@@ -2155,9 +3179,9 @@ export class TideChart {
     // change vs the previous session close (explicit basis)
     let prevClose: number | null = null;
     if (isIntraday(this.interval)) {
-      const day = localDateKey(last.t, this.cal.timezone);
+      const day = localDateKey(last.t, this.cal.zone);
       for (let i = bars.length - 1; i >= 0; i--) {
-        if (localDateKey(bars[i].t, this.cal.timezone) < day) {
+        if (localDateKey(bars[i].t, this.cal.zone) < day) {
           prevClose = bars[i].c;
           break;
         }
@@ -2171,42 +3195,239 @@ export class TideChart {
     add(q,
       h('span', { class: 'tide-last' }, this.fmt.price(last.c, d)),
       chg === null
-        ? h('span', { class: 'tide-muted' }, ' —')
+        ? null
         : h(
             'span',
-            { class: `tide-chg ${chg > 0 ? 'up' : chg < 0 ? 'down' : ''}`, title: 'Изменение к close предыдущей сессии' },
+            { class: `tide-chg ${chg > 0 ? 'up' : chg < 0 ? 'down' : ''}`, title: this.t('quote.changeTitle') },
             ` ${dir} ${chg > 0 ? '+' : chg < 0 ? '−' : ''}${this.fmt.price(Math.abs(chg), d)} (${this.fmt.pct(pct)})`,
           ),
-      last.provisional ? h('span', { class: 'tide-badge tide-forming', title: 'Свеча формируется из потока цен и ещё не сверена с историей' }, 'формируется') : null,
+      last.provisional ? h('span', { class: 'tide-badge tide-forming', title: this.t('quote.formingTitle') }, this.t('common.forming')) : null,
     );
   }
 
+  /**
+   * Text for the person using the chart: what happened and what they can do. Provider codes,
+   * credit numbers and transport internals stay in diagnostics (`getDiagnostics().errors`).
+   */
+  /** An event type that could not be loaded: localized by error kind, else the source's text. */
+  private issueText(i: { reason: string; kind?: DataError['kind'] }): string {
+    return i.kind ? this.userMessage(new DataError(i.kind, i.reason)) : i.reason;
+  }
+
+  private userMessage(e: unknown): string {
+    if (e instanceof DataError) {
+      switch (e.kind) {
+        case 'rate_limit':
+          return this.t('error.rate_limit');
+        case 'entitlement':
+          return this.t('error.entitlement');
+        case 'network':
+          return this.t('error.network');
+        case 'not_found':
+        case 'no_history':
+          return this.t('error.no_data');
+        case 'auth':
+          return this.t('error.auth');
+        default:
+          return this.t('error.provider');
+      }
+    }
+    return this.t('error.unknown');
+  }
+
+  /**
+   * One short line about what matters for a decision: is the quote current, is the session open,
+   * are data available. No transport names, counters or provider limits.
+   */
   private renderStatus(): void {
+    const v = this.currentStatus();
+    const changed = !sameStatus(this.statusView, v);
+    this.statusView = v;
+    if (changed) {
+      this.renderStatusLine(v);
+      this.emit('status', v);
+    }
+    this.renderSplash();
+  }
+
+  /** Technical runtime state → semantic status (presentation projection; runtime states unchanged). */
+  private currentStatus(): MarketDataStatusView {
+    // closed session: the data are as of the last close, not as of the moment they were fetched
+    const last = this.primary.last();
+    const closed = this.market === 'closed' || this.dataState === 'market_closed';
+    const closedAt = last && closed && !isReceiptInterval(this.interval) ? closeInstant(last.t, this.interval, this.cal) : null;
+    const asOf = this.asOf ?? this.lastUpdateAt;
+    return presentMarketDataStatus({
+      hasSource: !!this.source,
+      sourceLive: this.source?.capabilities().live ?? false,
+      hasBars: this.primary.length > 0,
+      transport: this.transport,
+      data: this.dataState,
+      market: this.market,
+      asOf: closedAt !== null ? Math.min(closedAt, asOf ?? closedAt) : asOf,
+      lastUpdateAt: this.lastUpdateAt,
+      streamOpenedAt: this.streamOpenedAt,
+      now: Date.now(),
+      staleAfterMs: this.opts.ui?.staleAfterMs ?? DEFAULT_STALE_AFTER_MS,
+    });
+  }
+
+  private renderStatusLine(v: MarketDataStatusView): void {
     const s = this.el.status;
-    let text = '';
-    let tone = 'ok';
-    const t = this.lastUpdateAt ? this.fmt.time(this.asOf ?? this.lastUpdateAt) : null;
-    if (!this.source) text = 'Данные хоста';
-    else if (this.dataState === 'loading') text = 'Загрузка…';
-    else if (this.dataState === 'error') {
-      text = 'Ошибка загрузки';
-      tone = 'error';
-    } else if (this.transport === 'offline') {
-      text = `Нет соединения${t ? ` · данные до ${t}` : ''}`;
-      tone = 'warn';
-    } else if (this.transport === 'retrying') {
-      text = 'Переподключение…';
-      tone = 'warn';
-    } else if (this.dataState === 'reconciling') text = 'Сверка истории…';
-    else if (this.dataState === 'partial') {
-      text = 'Сверка не завершена';
-      tone = 'warn';
-    } else if (this.market === 'closed') text = 'Сессия закрыта';
-    else if (this.transport === 'open') text = `Поток${t ? ` · ${t}` : ''}`;
-    else text = 'История';
+    const mode = this.opts.ui?.status ?? 'full';
+    s.hidden = mode === 'hidden';
+    s.toggleAttribute('data-compact', mode === 'compact');
+    const asOf = this.asOfLabel(v.asOf, v.kind === 'live');
+    const headline = this.t(`dataStatus.${v.kind}`, { asOf });
+    // the "why" stays one hover / focus away: reasons that change how to read the numbers
+    const why = [this.t(`dataStatus.why.${v.kind}`), ...v.reasons.map((r) => this.t(`dataStatus.why.${r}`))];
+    if (asOf && mode === 'compact') why.unshift(this.t('dataStatus.asOfLabel', { asOf }));
+    const title = [...new Set(why)].join(' ');
     clear(s);
-    s.append(h('span', { class: `tide-state tide-${tone}` }, h('span', { class: 'tide-dot', 'aria-hidden': 'true' }), text));
-    s.dataset.tone = tone;
+    const [word, ...rest] = headline.split(' · ');
+    s.append(
+      h(
+        'span',
+        { class: `tide-state tide-${v.tone}`, 'data-kind': v.kind, title, tabindex: '0', 'aria-label': `${headline}. ${title}` },
+        h('span', { class: 'tide-dot', 'aria-hidden': 'true' }),
+        word,
+        rest.length ? h('span', { class: 'tide-asof' }, ` · ${rest.join(' · ')}`) : null,
+      ),
+    );
+    if (v.canRetry && this.source && this.dataState !== 'loading') {
+      s.append(h('button', { class: 'tide-btn tide-small', type: 'button', 'data-act-status': 'reconnect' }, this.t('common.retry')));
+    }
+    s.dataset.tone = v.tone;
+    s.dataset.kind = v.kind;
+  }
+
+  /** Time of the data: hh:mm (hh:mm:ss while live) today in the exchange zone, with the date otherwise. */
+  private asOfLabel(t: number | null, seconds: boolean): string {
+    if (t === null) return '';
+    const time = this.fmt.time(t);
+    const hm = seconds ? time : time.slice(0, 5);
+    const day = localDateKey(t, this.cal.zone);
+    return day === localDateKey(Date.now(), this.cal.zone) ? hm : `${this.fmt.dateShort(day)}, ${time.slice(0, 5)}`;
+  }
+
+  /** Periodic re-evaluation: time alone can turn Live into Delayed; refreshes the diagnostics panel. */
+  private tickStatus(): void {
+    if (this.destroyed) return;
+    this.renderStatus();
+    this.diagPanel?.render(this.diagnostics(), this.statusView);
+  }
+
+  // =================================================================== manual price scale
+  /** Intervals the integrator offers in the toolbar (`ui.intervals`); the current one is always kept. */
+  private offeredIntervals(): Interval[] {
+    const want = this.opts.ui?.intervals;
+    if (!want?.length) return [...INTERVALS];
+    return INTERVALS.filter((i) => want.includes(i) || i === this.interval);
+  }
+
+  private priceScaleEnabled(): boolean {
+    return this.opts.ui?.priceScale !== false;
+  }
+
+  /** Units of the price axis: a manual range is meaningful only for the same series and scale mode. */
+  private priceScaleKey(): string {
+    return `${this.symbol}|${this.interval}|${this.mode()}|${this.anchor ? JSON.stringify(this.anchor) : ''}`;
+  }
+
+  private priceAxisAt(x: number, y: number): boolean {
+    const L = this.layout;
+    return this.priceScaleEnabled() && this.primary.length > 0 && x > L.plotW && y >= L.priceTop && y <= L.priceTop + L.priceH;
+  }
+
+  /** Axis drag / wheel: stretch (f > 1) or compress (f < 1) prices around the price under the pointer. */
+  private scalePriceBy(f: number, y: number): void {
+    if (!this.priceScaleEnabled() || !this.primary.length) return;
+    const cur = this.manualPrice ?? { min: this.ps.min, max: this.ps.max };
+    this.manualPrice = zoomPriceRange(cur, f, this.ps.fromY(y));
+    this.manualPriceKey = this.priceScaleKey();
+    this.dirtyBase = true;
+    this.dirtyUi = true;
+    this.schedule();
+  }
+
+  /** Plot drag while the price scale is manual: move prices with the pointer (TradingView-like). */
+  private panPriceBy(dyPx: number): void {
+    if (!this.manualPrice || this.ps.height <= 0) return;
+    this.manualPrice = panPriceRange(this.manualPrice, (dyPx * (this.manualPrice.max - this.manualPrice.min)) / this.ps.height);
+    this.dirtyBase = true;
+    this.schedule();
+  }
+
+  private setPriceAuto(): void {
+    if (!this.manualPrice) return;
+    this.manualPrice = null;
+    this.dirtyBase = true;
+    this.dirtyUi = true;
+    this.schedule();
+  }
+
+  /** "Auto" over the price axis: shown only while the scale is manual (the way back is where the change was made). */
+  private renderPriceAuto(): void {
+    const b = this.el.priceAuto;
+    const on = !!this.manualPrice && this.manualPriceKey === this.priceScaleKey();
+    b.hidden = !on;
+    if (!on) return;
+    const L = this.layout;
+    b.style.top = `${Math.max(0, L.priceTop + L.priceH - 24)}px`;
+    b.style.right = '4px';
+  }
+
+  /**
+   * First-load indicator: the data provider's mark and a calm progress line. Shown only while
+   * the very first series has no bars; it appears after a short CSS delay (a fast answer never
+   * flashes it) and disappears the moment the chart has data. It never delays the chart.
+   */
+  private renderSplash(): void {
+    const el = this.el.splash;
+    const brand = this.source?.capabilities().brand;
+    const show = !!this.source && this.dataState === 'loading' && this.primary.length === 0;
+    if (!show) {
+      if (!el.hidden) el.hidden = true;
+      return;
+    }
+    if (el.hidden || el.dataset.brand !== (brand?.name ?? '')) {
+      el.dataset.brand = brand?.name ?? '';
+      clear(el);
+      const mark = brand?.logoUrl
+        ? this.brandMark(brand, 'tide-splash-logo')
+        : brand
+          ? h('span', { class: 'tide-splash-name' }, brand.name)
+          : null;
+      el.append(h('div', { class: 'tide-splash-inner' }, mark, h('div', { class: 'tide-splash-bar', 'aria-hidden': 'true' }, h('span')), h('div', { class: 'tide-splash-text' }, this.t('ui.loadingData'))));
+      el.hidden = false;
+    }
+  }
+
+  /** Provider logo, original files only: the light-background file, plus its dark-background twin if given (CSS picks by theme). */
+  private brandMark(brand: { name: string; logoUrl?: string; logoUrlOnDark?: string }, cls: string): HTMLElement {
+    const light = h('img', { class: `${cls} tide-logo-light`, src: brand.logoUrl!, alt: brand.name, decoding: 'async' });
+    if (!brand.logoUrlOnDark) return light;
+    const dark = h('img', { class: `${cls} tide-logo-dark`, src: brand.logoUrlOnDark, alt: '', 'aria-hidden': 'true', decoding: 'async' });
+    return h('span', { class: 'tide-logo' }, light, dark);
+  }
+
+  private renderAttribution(): void {
+    const el = this.el.attribution;
+    const brand = this.source?.capabilities().brand;
+    const sig = brand ? `${brand.name}|${brand.logoUrl ?? ''}|${brand.logoUrlOnDark ?? ''}` : '';
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    clear(el);
+    el.hidden = !brand;
+    if (!brand) return;
+    el.append(
+      h('span', { class: 'tide-muted' }, this.t('status.attribution')),
+      h(
+        'a',
+        { class: 'tide-attr-link', href: brand.href, target: '_blank', rel: 'noopener noreferrer' },
+        brand.logoUrl ? this.brandMark(brand, 'tide-attr-logo') : brand.name,
+      ),
+    );
   }
 
   private renderContext(): void {
@@ -2214,19 +3435,16 @@ export class TideChart {
     const caps = this.source?.capabilities();
     const parts = [
       inst ? `${inst.exchange}` : null,
-      this.cal.spec.open === '00:00' && this.cal.spec.close === '24:00' && !this.cal.spec.weekend.length ? '24/7' : 'RTH',
-      INTERVAL_LABEL[this.interval],
+      this.cal.spec.open === '00:00' && this.cal.spec.close === '24:00' && !this.cal.spec.weekend.length ? this.t('context.allDay') : this.t('context.regular'),
       this.cal.timezone,
       inst?.currency ?? null,
-      caps ? caps.label : 'данные хоста',
     ].filter(Boolean);
+    void caps;
     const c = this.el.context;
     clear(c);
     c.append(h('span', {}, parts.join(' · ')));
-    if (caps?.note) c.append(h('span', { class: 'tide-muted' }, ` · ${caps.note}`));
-    if (this.reconciledUntil && this.source && isIntraday(this.interval)) c.append(h('span', { class: 'tide-muted' }, ` · сверено до ${this.fmt.barTime(this.reconciledUntil, this.interval)}`));
     if (this.anchor && this.anchorState?.ok) {
-      c.append(h('span', { class: 'tide-anchor-chip' }, `База: close ${this.closeLabel(this.anchorState.barT!)}`));
+      c.append(h('span', { class: 'tide-anchor-chip' }, this.t('context.anchorChip', { time: this.closeLabel(this.anchorState.barT!) })));
     }
   }
 
@@ -2235,6 +3453,11 @@ export class TideChart {
     if (i >= 0) this.notices[i] = n;
     else this.notices.push(n);
     if (this.notices.length > 4) this.notices.shift();
+    if (n.ttlMs) {
+      this.res.timeout(() => {
+        if (this.notices.some((x) => x.id === n.id && x.text === n.text)) this.dismiss(n.id);
+      }, n.ttlMs);
+    }
     this.dirtyUi = true;
     this.schedule();
   }
@@ -2261,7 +3484,7 @@ export class TideChart {
           { class: `tide-notice tide-${n.tone}` },
           h('span', {}, n.text),
           ...(n.actions ?? []).map((a, k) => h('button', { class: 'tide-link', type: 'button', 'data-notice': n.id, 'data-action': k }, a.label)),
-          h('button', { class: 'tide-x', type: 'button', 'data-notice': n.id, 'data-action': -1, 'aria-label': 'Скрыть' }, '×'),
+          h('button', { class: 'tide-x', type: 'button', 'data-notice': n.id, 'data-action': -1, 'aria-label': this.t('common.hide') }, '×'),
         ),
       );
     }
@@ -2271,7 +3494,10 @@ export class TideChart {
     const b = this.primary.bars[i];
     if (!b) return '';
     const d = this.priceDecimals();
-    return `${this.symbol} ${this.fmt.barTime(b.t, this.interval)}: open ${this.fmt.price(b.o, d)}, high ${this.fmt.price(b.h, d)}, low ${this.fmt.price(b.l, d)}, close ${this.fmt.price(b.c, d)}, объём ${this.fmt.volume(b.v)}${b.provisional ? ', формируется' : ''}`;
+    return (
+      this.t('ui.legendBar', { symbol: this.symbol, time: this.fmt.barTime(b.t, this.interval), o: this.fmt.price(b.o, d), h: this.fmt.price(b.h, d), l: this.fmt.price(b.l, d), c: this.fmt.price(b.c, d), v: this.fmt.volume(b.v) }) +
+      (b.provisional ? this.t('ui.legendBarForming') : '')
+    );
   }
 
   private renderLegend(): void {
@@ -2288,8 +3514,8 @@ export class TideChart {
         { class: 'tide-lg-head' },
         h('strong', {}, this.symbol),
         ` ${this.fmt.barTime(b.t, this.interval)}`,
-        b.provisional ? h('span', { class: 'tide-badge tide-forming' }, 'формируется') : null,
-        this.crosshair?.pinned ? h('span', { class: 'tide-badge' }, 'закреплено') : null,
+        b.provisional && this.crosshair ? h('span', { class: 'tide-badge tide-forming' }, this.t('common.forming')) : null,
+        this.crosshair?.pinned ? h('span', { class: 'tide-badge' }, this.t('common.pinned')) : null,
       ),
     );
     if (this.mode() === 'percent') {
@@ -2304,8 +3530,8 @@ export class TideChart {
           { class: 'tide-lg-row' },
           h('span', { class: 'tide-swatch', 'data-shape': l.marker, style: `--c:${l.color}`, 'aria-hidden': 'true' }),
           h('span', {}, sym),
-          h('span', { class: 'tide-num' }, Number.isFinite(vals[k]) ? this.fmt.pct(vals[k]) : 'нет данных'),
-          h('span', { class: 'tide-num tide-muted' }, raw !== null ? this.fmt.price(raw, d) : '—'),
+          h('span', { class: 'tide-num' }, Number.isFinite(vals[k]) ? this.fmt.pct(vals[k]) : this.missingLabel(sym, b.t)),
+          raw !== null ? h('span', { class: 'tide-num tide-muted' }, this.fmt.price(raw, d)) : null,
         );
       });
       lg.append(...rows);
@@ -2314,7 +3540,9 @@ export class TideChart {
         lg.append(h('div', { class: 'tide-lg-row tide-spread' }, `${lines[0].label} − ${lines[1].label}: `, h('span', { class: 'tide-num' }, this.fmt.pp(sp))));
       }
       const st = this.anchorState!;
-      lg.append(h('div', { class: 'tide-lg-row tide-muted' }, `от close ${this.closeLabel(st.barT!)} · ценовая доходность`));
+      const closedSyms = (st.symbols ?? []).filter((_, k) => k > 0 && st.asOf?.[k] != null);
+      const closedTail = closedSyms.length ? this.t('legend.closedTail', { symbols: closedSyms.join(', ') }) : '';
+      lg.append(h('div', { class: 'tide-lg-row tide-muted' }, this.t('legend.fromBase', { time: `${this.closeLabel(st.barT!)}${closedTail}` })));
     } else {
       lg.append(
         h(
@@ -2328,131 +3556,60 @@ export class TideChart {
               ['C', b.c],
             ] as [string, number][]
           ).map(([k, v]) => h('span', {}, h('span', { class: 'tide-muted' }, `${k} `), h('span', { class: 'tide-num' }, this.fmt.price(v, d)))),
-          h('span', {}, h('span', { class: 'tide-muted' }, 'V '), h('span', { class: 'tide-num' }, this.fmt.volume(b.v))),
+          this.volumeKnown() ? h('span', {}, h('span', { class: 'tide-muted' }, 'V '), h('span', { class: 'tide-num' }, this.fmt.volume(b.v))) : null,
         ),
       );
       if (this.compareSymbols.length && this.anchor && !this.anchorState?.ok) {
-        lg.append(h('div', { class: 'tide-lg-row tide-warn-text' }, 'Сравнение приостановлено — см. сообщение о базе'));
+        lg.append(h('div', { class: 'tide-lg-row tide-warn-text' }, this.t('legend.comparePaused')));
       } else if (this.compareSymbols.length && this.scale === 'price') {
         for (const s of this.compareSymbols) {
           const v = valueAt(this.compare.get(s)?.bars ?? [], b.t);
-          lg.append(h('div', { class: 'tide-lg-row' }, h('span', {}, s), h('span', { class: 'tide-num' }, v !== null ? this.fmt.price(v, d) : 'нет данных')));
+          lg.append(h('div', { class: 'tide-lg-row' }, h('span', {}, s), h('span', { class: 'tide-num tide-muted' }, v !== null ? this.fmt.price(v, d) : this.missingLabel(s, b.t))));
         }
       }
     }
     const gap = this.gaps.find((g) => indexAtOrBefore(bars, g.from) === i - 1);
-    if (gap) lg.append(h('div', { class: 'tide-lg-row tide-warn-text' }, `Перед этой свечой нет данных: ${gap.count} бар(ов) по календарю`));
+    if (gap) lg.append(h('div', { class: 'tide-lg-row tide-warn-text' }, this.t('legend.gapBefore', { n: gap.count })));
   }
 
   // ---- event card
-  private onCardClick(ev: Event): void {
-    const act = (ev.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
-    if (!act || !this.openEventId) return;
-    if (act.dataset.act === 'close') {
-      this.openEvent(null);
-      this.el.stage.focus();
-    } else if (act.dataset.act === 'compare') this.compareWithPrevious(this.openEventId);
-  }
-
+  // ---- event card (component: components/eventCard.ts)
   private renderCard(): void {
-    const card = this.el.card;
     const ev = this.events.find((e) => e.id === this.openEventId);
-    if (!ev || !this.eventsEnabled || this.ecOpen) {
-      if (!card.hidden) card.hidden = true;
-      card.dataset.sig = '';
-      return;
-    }
+    if (!ev || !this.eventsEnabled || this.ecOpen) return this.card.hide();
     const daily = this.eventDaily?.bars ?? [];
-    const sig = `${ev.id}|${daily.length}|${this.width}|${this.ts.rightIndex.toFixed(2)}|${this.ts.barSpacing.toFixed(2)}`;
     const idx = this.eventIndex(ev);
     const x = idx >= 0 ? this.ts.indexToX(idx) : this.layout.plotW / 2;
-    const cardW = Math.min(300, this.layout.plotW - 16);
-    card.style.left = `${Math.max(8, Math.min(this.layout.plotW - cardW - 8, x - cardW / 2))}px`;
-    card.style.width = `${cardW}px`;
-    if (card.dataset.sig?.startsWith(`${ev.id}|${daily.length}|`) && !card.hidden) {
-      card.dataset.sig = sig;
-      return;
-    }
-    card.dataset.sig = sig;
-    card.hidden = false;
-    clear(card);
-    const a = alignEvent(ev, this.cal);
-    const sum = reactionSummary(ev, daily, this.cal);
-    const timing = { bmo: 'до открытия (BMO)', amc: 'после закрытия (AMC)', dmh: 'во время сессии', unknown: 'неизвестно' }[ev.timing];
-    const rows: [string, Node | string][] = [
-      ['Дата публикации', this.fmt.date(dateKey(ev.date))],
-      ['Время', `${timing} · время суток не указано`],
-    ];
-    if (a.ok) {
-      rows.push(['Сессия −1 (база)', `close ${this.fmt.date(a.base)}`]);
-      rows.push(['Сессия 0 (реакция)', this.fmt.date(a.react)]);
-      if (sum?.day0 !== null && sum?.day0 !== undefined) {
-        rows.push([
-          'Изменение, сессия 0',
-          h('span', {}, h('strong', { class: 'tide-num' }, this.fmt.pct(sum.day0)), h('span', { class: 'tide-muted' }, ` (гэп на открытии ${this.fmt.pct(sum.gap!)})`)),
-        ]);
-      } else rows.push(['Изменение', daily.length ? 'нет данных за базовую/реагирующую сессию' : 'загрузка…']);
-    } else rows.push(['Выравнивание', a.detail]);
-    this.sparkCanvas = h('canvas', { class: 'tide-spark', 'aria-hidden': 'true' });
-    add(card,
-      h(
-        'div',
-        { class: 'tide-card-head' },
-        h('strong', {}, `Earnings · ${ev.label ?? ev.date}`),
-        h('button', { class: 'tide-x', type: 'button', 'data-act': 'close', 'aria-label': 'Закрыть' }, '×'),
-      ),
-      h('dl', { class: 'tide-card-dl' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      a.ok ? h('div', { class: 'tide-spark-wrap' }, this.sparkCanvas, h('span', { class: 'tide-muted tide-small-text' }, 'сессии −1…+3, close к close сессии −1')) : null,
-      a.ok && a.note ? h('p', { class: 'tide-muted tide-small-text' }, a.note) : null,
-      h('p', { class: 'tide-muted tide-small-text' }, `Источник: ${ev.source}. Связь во времени, не причинность.`),
-      a.ok ? h('button', { class: 'tide-btn tide-primary', type: 'button', 'data-act': 'compare' }, 'Compare with previous events') : null,
-    );
-    if (a.ok && daily.length) {
-      const tr = eventTrajectory(ev, daily, this.cal, { pre: -1, post: 3 });
-      if (tr.ok) drawSparkline(this.sparkCanvas, 140, 36, this.dpr, this.theme, tr.points);
-    }
+    const cardW = Math.min(420, this.layout.plotW - 16);
+    this.card.place(Math.max(8, Math.min(this.layout.plotW - cardW - 8, x - cardW / 2)), cardW);
+    const sig = [ev.id, daily.length, this.benchDaily?.length ?? 0, this.events.length, this.eventTypes.join(), idx].join('|');
+    this.card.render(sig, () => this.cardModel(ev, daily));
   }
 
-  // ---- event compare panel
-  private onEcClick(ev: Event): void {
-    const t = (ev.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
-    if (!t) return;
-    const id = t.dataset.id ?? '';
-    switch (t.dataset.act) {
-      case 'close':
-        this.ecOpen = false;
-        this.emitEc();
-        this.commit();
-        this.invalidate();
-        this.el.eventsBtn.focus();
-        break;
-      case 'remove':
-        this.ecIds = this.ecIds.filter((x) => x !== id);
-        if (!this.ecIds.length) this.ecOpen = false;
-        this.emitEc();
-        this.commit();
-        this.invalidate();
-        break;
-      case 'jump':
-        this.jumpToEvent(id);
-        break;
-    }
+  private cardModel(ev: MarketEvent, daily: readonly Bar[]): EventCardModel {
+    const mr = this.metricsOf(ev);
+    const sm = matchSimilar(ev, this.events, (e) => this.metricsOf(e));
+    const idx = this.eventIndex(ev);
+    const same = idx >= 0 ? this.events.filter((e) => e.id !== ev.id && this.eventTypes.includes(e.type) && this.eventIndex(e) === idx) : [];
+    return {
+      id: ev.id,
+      type: ev.type,
+      story: this.eventStory(ev),
+      aligned: alignEvent(ev, this.evCal()).ok,
+      formulas: mr.ok ? explainMetrics(mr.m, ev, this.fmt, this.priceDecimals(), this.t) : [],
+      similar: sm ? describeSimilar(sm, this.fmt, ev.type, this.t) : null,
+      // labels only for the buttons the card shows (a story per event is not free)
+      sameSession: same.map((e, i) => ({ id: e.id, type: e.type, label: i < 8 ? this.eventStory(e).short.split(' · ').slice(1, 3).join(' · ') || this.t(`type.${e.type}`) : '' })),
+      drawSpark: daily.length
+        ? (canvas) => {
+            const tr = eventTrajectory(ev, daily, this.evCal(), { pre: -1, post: 3 });
+            if (tr.ok) drawSparkline(canvas, 140, 36, this.dpr, this.theme, tr.points);
+          }
+        : undefined,
+    };
   }
 
-  private onEcChange(ev: Event): void {
-    const t = ev.target as HTMLSelectElement;
-    if (t.dataset.act === 'add' && t.value) {
-      this.ecIds = [...this.ecIds, t.value].slice(0, 4);
-      this.emitEc();
-    } else if (t.dataset.act === 'pre') this.ecWindow = { ...this.ecWindow, pre: Number(t.value) };
-    else if (t.dataset.act === 'post') this.ecWindow = { ...this.ecWindow, post: Number(t.value) };
-    else return;
-    this.emitEc();
-    this.commit();
-    this.el.ec.dataset.sig = '';
-    this.invalidate();
-  }
-
+  // ---- historical reactions (component: components/eventCompare.ts)
   private ecSeries(): { series: EventSeries[]; rows: { ev: MarketEvent; tr: Trajectory; style: { color: string; dash: number[]; marker: SeriesLine['marker'] } }[] } {
     const colors = [this.theme.accent, this.theme.series2, this.theme.series3, this.theme.event];
     const rows = this.trajectories().map((x, k) => ({ ...x, style: { color: colors[k % colors.length], ...SERIES_STYLE[k % SERIES_STYLE.length] } }));
@@ -2463,136 +3620,34 @@ export class TideChart {
   }
 
   private renderEcPanel(): void {
-    const ec = this.el.ec;
-    const show = this.ecOpen && this.eventsEnabled;
-    ec.hidden = !show;
+    const show = this.ecPanel.show(this.ecOpen && this.eventsEnabled);
     this.el.stage.classList.toggle('tide-hidden', show);
     if (!show) return;
-    const focus = this.events.find((e) => e.id === this.ecIds[0]);
-    const daily = this.eventDaily?.bars.length ?? 0;
-    const sig = JSON.stringify([this.ecIds, this.ecWindow, daily, this.ecHoverK, this.events.length]);
-    if (ec.dataset.sig === sig) return;
-    ec.dataset.sig = sig;
-    const { rows } = this.ecSeries();
-    const candidates = focus ? previousEvents(this.events, focus).filter((e) => !this.ecIds.includes(e.id)) : [];
-    const k = this.ecHoverK ?? 0;
-    const pre = Math.min(-1, this.ecWindow.pre);
-    const okRows = rows.filter((r) => r.tr.ok);
-    const atK = okRows.map((r) => (r.tr.ok ? r.tr.points.find((p) => p.k === k)?.pct ?? null : null)).filter((v): v is number => v !== null);
-    clear(ec);
-    ec.append(
-      h(
-        'div',
-        { class: 'tide-ec-head' },
-        h('strong', {}, `Исторические реакции на earnings · ${this.symbol}`),
-        h('button', { class: 'tide-btn tide-small', type: 'button', 'data-act': 'close' }, '← К графику'),
-      ),
-      h(
-        'div',
-        { class: 'tide-ec-controls' },
-        h('label', {}, 'Окно: от ', sel('pre', [-10, -5, -3, -2, -1], pre), ' до ', sel('post', [1, 3, 5, 10, 15, 20], this.ecWindow.post), ' сессий'),
-        candidates.length && this.ecIds.length < 4
-          ? h(
-              'label',
-              {},
-              'Добавить: ',
-              h(
-                'select',
-                { class: 'tide-select', 'data-act': 'add' },
-                h('option', { value: '' }, 'предыдущее событие…'),
-                ...candidates.map((e) => {
-                  const ok = alignEvent(e, this.cal).ok;
-                  return h('option', { value: e.id, disabled: !ok }, `${this.eventName(e)}${ok ? '' : ' — время неизвестно, исключено'}`);
-                }),
-              ),
-            )
-          : null,
-      ),
-      h(
-        'ul',
-        { class: 'tide-chips' },
-        ...rows.map((r) =>
-          h(
-            'li',
-            { class: 'tide-chip' },
-            h('span', { class: 'tide-swatch', 'data-shape': r.style.marker, 'data-dash': r.style.dash.length ? '1' : '0', style: `--c:${r.style.color}`, 'aria-hidden': 'true' }),
-            h('span', {}, `${this.eventName(r.ev)} · ${r.ev.timing.toUpperCase()}`),
-            r.tr.ok
-              ? h('span', { class: 'tide-muted' }, ` · −1: ${this.fmt.dateShort(r.tr.baseDay)}, 0: ${this.fmt.dateShort(r.tr.reactDay)}`)
-              : h('span', { class: 'tide-warn-text' }, ` · ${this.eventDaily ? r.tr.detail : 'дневные цены ещё не загружены'}`),
-            r.tr.ok && r.tr.missing ? h('span', { class: 'tide-warn-text' }, ` · пропусков: ${r.tr.missing}`) : null,
-            r.tr.ok && r.tr.incomplete ? h('span', { class: 'tide-muted' }, ' · окно ещё не завершено') : null,
-            h('button', { class: 'tide-link', type: 'button', 'data-act': 'jump', 'data-id': r.ev.id }, 'на графике'),
-            r.ev.id !== this.ecIds[0] ? h('button', { class: 'tide-x', type: 'button', 'data-act': 'remove', 'data-id': r.ev.id, 'aria-label': `Убрать ${r.ev.date}` }, '×') : null,
-          ),
-        ),
-      ),
-      this.el.ecCanvasWrap,
-      h(
-        'table',
-        { class: 'tide-ec-table' },
-        h('caption', { class: 'tide-sr-cap' }, 'Изменение close относительно close сессии −1, %'),
-        h(
-          'thead',
-          {},
-          h(
-            'tr',
-            {},
-            h('th', { scope: 'col' }, 'Событие'),
-            ...range(pre, this.ecWindow.post).map((kk) => h('th', { scope: 'col', class: kk === k ? 'tide-hl' : '' }, kk > 0 ? `+${kk}` : `${kk}`)),
-          ),
-        ),
-        h(
-          'tbody',
-          {},
-          ...okRows.map((r) =>
-            h(
-              'tr',
-              {},
-              h('th', { scope: 'row' }, r.ev.date),
-              ...(r.tr.ok ? r.tr.points : []).map((p) =>
-                h(
-                  'td',
-                  { class: `tide-num ${p.k === k ? 'tide-hl' : ''}`, title: `${this.fmt.date(p.day)}${p.close !== null ? ` · close ${this.fmt.price(p.close, 2)}` : ''}` },
-                  p.pct !== null ? this.fmt.pct(p.pct) : p.future ? '…' : 'н/д',
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      h(
-        'p',
-        { class: 'tide-muted tide-small-text' },
-        `N = ${okRows.length}${okRows.length < 5 ? ' — очень малая выборка, не основание для выводов' : ''}. `,
-        atK.length ? `Сессия ${k > 0 ? '+' : ''}${k}: диапазон ${this.fmt.pct(Math.min(...atK))} … ${this.fmt.pct(Math.max(...atK))}. ` : '',
-        'Ось X — торговые сессии относительно реакции, не календарное время. Описание прошлых реакций, не прогноз и не причинность.',
-      ),
-    );
-    this.renderEc();
-    function sel(act: string, values: number[], cur: number): HTMLSelectElement {
-      const s = h('select', { class: 'tide-select', 'data-act': act, 'aria-label': act === 'pre' ? 'Начало окна' : 'Конец окна' });
-      for (const v of values) s.append(h('option', { value: v, selected: v === cur }, v > 0 ? `+${v}` : `${v}`));
-      return s;
-    }
+    const sig = JSON.stringify([this.ecIds, this.ecWindow, this.eventDaily?.bars.length ?? 0, this.benchDaily?.length ?? 0, this.events.length]);
+    this.ecPanel.render(sig, () => this.ecModel(), { theme: this.theme, dpr: this.dpr });
   }
 
+  private ecModel(): EventCompareModel {
+    const focus = this.events.find((e) => e.id === this.ecIds[0]);
+    const { rows } = this.ecSeries();
+    const candidates = focus ? previousEvents(this.events, focus).filter((e) => !this.ecIds.includes(e.id)) : [];
+    return {
+      symbol: this.symbol,
+      type: focus?.type ?? 'earnings',
+      rows: rows.map((r) => ({ ...r, story: this.eventStory(r.ev), metrics: this.metricsOf(r.ev), focus: r.ev.id === this.ecIds[0] })),
+      candidates: candidates.map((e) => ({ id: e.id, label: this.eventStory(e).short, disabled: !alignEvent(e, this.evCal()).ok })),
+      canAdd: this.ecIds.length < 4,
+      window: this.ecWindow,
+      bench: this.benchSymbol,
+      dailyLoaded: this.eventDaily !== null,
+      volWindow: ENGINE_DEFAULTS.volWindow,
+      fmt: this.fmt,
+    };
+  }
+
+  /** Chart-only redraw of the panel (size / theme / dpr changes). */
   private renderEc(): void {
-    if (!this.ecOpen || this.el.ec.hidden) return;
-    const wrap = this.el.ecCanvasWrap;
-    const w = wrap.clientWidth;
-    const hgt = Math.max(160, Math.min(320, Math.round(w * 0.45)));
-    if (w <= 0) return;
-    const { series } = this.ecSeries();
-    drawEventChart(this.ecCanvas, w, hgt, this.dpr, this.theme, this.fmt, series, Math.min(-1, this.ecWindow.pre), this.ecWindow.post, this.ecHoverK);
-    // refresh highlighted column without rebuilding while hovering
-    const sig = this.el.ec.dataset.sig ?? '';
-    const parsed = sig ? (JSON.parse(sig) as unknown[]) : [];
-    if (parsed[3] !== this.ecHoverK) {
-      this.el.ec.dataset.sig = '';
-      this.dirtyUi = true;
-      this.schedule();
-    }
+    if (this.ecOpen) this.renderEcPanel();
   }
 
   private announce(text: string): void {
@@ -2610,15 +3665,10 @@ function lastIsProvisional(bars: readonly Bar[]): boolean {
   return Boolean(bars[bars.length - 1]?.provisional);
 }
 
-function range(a: number, b: number): number[] {
-  const out: number[] = [];
-  for (let k = a; k <= b; k++) out.push(k);
-  return out;
-}
 
 /** Convert a time-domain range between intervals (keys differ: instants vs date keys). */
 export function convertRange(vp: Extract<ViewportSnapshot, { mode: 'range' }>, from: Interval, to: Interval, cal: SessionCalendar): ViewportSnapshot {
-  const toDay = (t: number) => (isIntraday(from) ? localDateKey(t, cal.timezone) : t);
+  const toDay = (t: number) => (isIntraday(from) ? localDateKey(t, cal.zone) : t);
   if (isIntraday(to)) {
     const a = isIntraday(from) ? vp.from : cal.sessionOpen(cal.isTradingDay(vp.from) ? vp.from : cal.nextTradingDay(vp.from));
     const lastDay = from === '1week' ? vp.to + 4 * 86400000 : toDay(vp.to);

@@ -1,0 +1,60 @@
+{
+ "$comment": "OBSERVED. Tide Engineering Report, end-to-end part: real Twelve Data through the local adapter (vite dev server, 127.0.0.1:5173), no browser history cache, Events off. One run per series, one device, owner's network (VPN state not recorded). The adapter may answer from its own memory cache; the first AAPL call likely includes a cold upstream connection and/or quota queueing — not separated here. tideShareMs = endToEnd − API round trip.",
+ "kind": "tide-engineering-report/e2e",
+ "at": "2026-12-13T14:41:30.468Z",
+ "build": {
+  "commit": "5df6bb3",
+  "dirty": true
+ },
+ "device": {
+  "userAgent": "Claude/19.9903.1 Chrome/156.0.8078.129 (macOS)",
+  "hardwareConcurrency": 10,
+  "deviceMemoryGB": 16,
+  "dpr": 2,
+  "scheduler": "requestAnimationFrame"
+ },
+ "runs": [
+  {
+   "symbol": "AAPL",
+   "interval": "1day",
+   "endToEndMs": 2771.9,
+   "apiRoundTripMs": 2764.4,
+   "apiServerWaitMs": 2763.7,
+   "tideShareMs": 7.5,
+   "apiCalls": 1,
+   "sdkMarks": {
+    "tide:first-show": 2771.5,
+    "tide:first-fresh": 2771.5
+   },
+   "dataState": "market_closed"
+  },
+  {
+   "symbol": "MSFT",
+   "interval": "1day",
+   "endToEndMs": 208.9,
+   "apiRoundTripMs": 205.2,
+   "apiServerWaitMs": 204.3,
+   "tideShareMs": 3.7,
+   "apiCalls": 1,
+   "sdkMarks": {
+    "tide:first-show": 208.7,
+    "tide:first-fresh": 208.7
+   },
+   "dataState": "market_closed"
+  },
+  {
+   "symbol": "SPY",
+   "interval": "1h",
+   "endToEndMs": 286.4,
+   "apiRoundTripMs": 278.5,
+   "apiServerWaitMs": 277.7,
+   "tideShareMs": 7.9,
+   "apiCalls": 1,
+   "sdkMarks": {
+    "tide:first-show": 286.1,
+    "tide:first-fresh": 286.1
+   },
+   "dataState": "market_closed"
+  }
+ ]
+}

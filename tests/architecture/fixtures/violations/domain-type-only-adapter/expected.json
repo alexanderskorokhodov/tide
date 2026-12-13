@@ -1,0 +1,4 @@
+{
+  "ruleId": "R-01",
+  "why": "type-only import of an adapter from the domain"
+}

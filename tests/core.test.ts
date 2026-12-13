@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SessionCalendar } from '../src/core/calendar';
 import { XNYS } from '../src/data/calendars';
+import { ianaZone } from '../src/platform/zone';
 import { bucketOf, closeInstant, findGaps, aggregate, nextBucket } from '../src/core/timeframes';
 import { SeriesStore } from '../src/core/series';
 import { commonBase, makeAnchor, pctChange, resolveAnchor, spreadPP, valueAt } from '../src/core/normalize';
@@ -8,7 +9,7 @@ import { TimeScale } from '../src/core/timeScale';
 import { dateKey, isoDate, MINUTE } from '../src/core/time';
 import type { Bar } from '../src/core/types';
 
-const cal = new SessionCalendar(XNYS);
+const cal = new SessionCalendar(XNYS, ianaZone(XNYS.timezone));
 const d = dateKey;
 const bar = (t: number, c: number, v: number | null = 1000): Bar => ({ t, o: c, h: c, l: c, c, v });
 

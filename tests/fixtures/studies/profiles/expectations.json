@@ -1,0 +1,17 @@
+{
+  "$comment": "Language-neutral expectations for fixtures/profiles/*.json. ok = accepted; errors/warnings = codes that must appear.",
+  "cases": [
+    { "file": "valid-dark-v2.json", "ok": true, "errors": [], "warnings": [], "check": { "theme.colors.background": "#0e1116", "theme.colors.grid": "#ffffff14", "indicators.length": 3, "priceScale.mode": "log" } },
+    { "file": "legacy-v1.json", "ok": true, "errors": [], "warnings": [], "infos": ["MIGRATED", "MIGRATION_MADE_EXPLICIT"], "migratedFrom": 1, "check": { "chart.type": "line", "theme.colors.candleUp": "#00aa55", "theme.colors.wickDown": "#dd3344", "indicators.length": 2 } },
+    { "file": "unknown-fields.json", "ok": true, "errors": [], "warnings": ["UNKNOWN_FIELD", "UNSUPPORTED_INDICATOR"], "ignoredPaths": ["$.drawings", "$.theme.colors.watermark", "$.theme.fontFamily", "$.chart.hollow", "$.indicators[0]"] },
+    { "file": "unknown-fields.json", "strict": true, "ok": false, "errors": ["UNKNOWN_FIELD"] },
+    { "file": "future-version.json", "ok": false, "errors": ["FUTURE_SCHEMA_VERSION"] },
+    { "file": "malformed.json", "ok": false, "errors": ["MALFORMED_JSON"] },
+    { "file": "proto-pollution.json", "ok": false, "errors": ["FORBIDDEN_KEY"] },
+    { "file": "sensitive.json", "ok": false, "errors": ["SENSITIVE_FIELD"] },
+    { "file": "market-data.json", "ok": false, "errors": ["MARKET_DATA_FIELD"] },
+    { "file": "css-injection.json", "ok": false, "errors": ["INVALID_COLOR", "INVALID_STRING"] },
+    { "file": "wrong-types.json", "ok": false, "errors": ["UNSUPPORTED_VALUE", "WRONG_TYPE", "OUT_OF_RANGE", "INVALID_ID", "PARAM_OUT_OF_RANGE", "DUPLICATE_ID"] },
+    { "file": "not-a-profile.json", "ok": false, "errors": ["UNKNOWN_FORMAT"] }
+  ]
+}
