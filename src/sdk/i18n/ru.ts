@@ -453,6 +453,14 @@ export const ru: Record<MessageKey, Message> = {
   'search.hint': 'Биржи США и криптовалюты открываются сразу; для остальных бирж нет календаря сессий.',
   'search.found': (p: P) => `Найдено: ${p.n}${p.shown ? ` (показаны ${p.shown})` : ''}; открыть можно: ${p.open}.`,
   'search.unsupported': '{symbol} ({exchange}): {reason}.',
+  'search.loadingList': 'Загружаем список инструментов…',
+  'search.browseHint': (p: P) => `Инструментов: ${p.n}. Листайте по группам или начните вводить для фильтра.`,
+  'search.group': '{group} · {n}',
+  'search.group.stocks': 'Акции США',
+  'search.group.funds': 'Фонды США (ETF)',
+  'search.group.crypto': 'Криптовалюты',
+  'search.group.fx': 'Валютные пары',
+  'search.group.other': 'Прочее',
 
   // ---- indicators panel (owned by the extensions session)
   ...studiesRu,

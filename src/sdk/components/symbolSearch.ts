@@ -5,13 +5,16 @@
  * with the reason. Every listener, timer and request goes through the chart's ResourceTracker.
  */
 import { h, clear, setText } from '../../ui/dom';
-import type { InstrumentMatch } from '../../data/source';
+import type { InstrumentCatalog, InstrumentMatch } from '../../data/source';
+import { InstrumentIndex } from './instrumentIndex';
 import type { ResourceTracker } from '../resources';
 import type { Translate } from '../i18n';
 
 export interface SymbolSearchOptions {
   res: ResourceTracker;
   search: (query: string, signal: AbortSignal) => Promise<InstrumentMatch[]>;
+  /** Browsable list (ADR-0018): loaded once on first open, then searched locally per keystroke. */
+  catalog?: (signal: AbortSignal) => Promise<InstrumentCatalog>;
   onPick: (match: InstrumentMatch) => void;
   /** Symbols already in the chart's list: marked as such in the results. */
   known?: () => ReadonlySet<string>;
@@ -23,7 +26,9 @@ export interface SymbolSearchOptions {
 
 /** Pause after the last keystroke before asking the source (each search is one API call). */
 const DEBOUNCE_MS = 300;
-const MAX_ROWS = 20;
+const MAX_ROWS = 50;
+/** Rows per group in the browsing view (the box filters the whole list). */
+const BROWSE_PER_GROUP = 25;
 let seq = 0;
 
 export class SymbolSearch {
@@ -40,6 +45,8 @@ export class SymbolSearch {
   private timer = -1;
   private ac: AbortController | null = null;
   private query = '';
+  private index: InstrumentIndex | null = null;
+  private catalogState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
 
   constructor(private readonly opts: SymbolSearchOptions) {
     const { res, t } = opts;
@@ -88,7 +95,32 @@ export class SymbolSearch {
     this.button.setAttribute('aria-expanded', 'true');
     this.input.focus();
     this.input.select();
-    if (!this.input.value) setText(this.status, this.opts.t('search.hint'));
+    if (!this.input.value) {
+      setText(this.status, this.opts.t('search.hint'));
+      if (this.index) this.renderBrowse();
+    }
+    void this.loadCatalog();
+  }
+
+  /** One catalog load (the source caches it); then the empty box shows the browsable list. */
+  private async loadCatalog(): Promise<void> {
+    if (!this.opts.catalog || this.catalogState === 'loading' || this.catalogState === 'ready') return;
+    this.catalogState = 'loading';
+    if (!this.query) setText(this.status, this.opts.t('search.loadingList'));
+    const ac = this.opts.res.request();
+    try {
+      const c = await this.opts.catalog(ac.signal);
+      this.index = new InstrumentIndex(c.items, c.complete);
+      this.catalogState = 'ready';
+      if (this.query) this.onInput();
+      else if (this.isOpen) this.renderBrowse();
+    } catch {
+      // without the list, typing still searches remotely (as before)
+      this.catalogState = 'failed';
+      if (!this.query && this.isOpen) setText(this.status, this.opts.t('search.hint'));
+    } finally {
+      this.opts.res.done(ac);
+    }
   }
 
   close(focusButton: boolean): void {
@@ -113,9 +145,17 @@ export class SymbolSearch {
     this.cancel();
     this.query = q;
     if (!q) {
+      if (this.index) return this.renderBrowse();
       this.render([]);
       setText(this.status, '');
       return;
+    }
+    if (this.catalogState === 'loading') return setText(this.status, this.opts.t('search.loadingList'));
+    if (this.index) {
+      // local first, no network; the remote search only for what the list cannot answer
+      const local = this.index.search(q, MAX_ROWS);
+      this.render(local.matches, local.total);
+      if (!local.needsRemote) return;
     }
     const hit = this.cache.get(q.toUpperCase());
     if (hit) return this.render(hit);
@@ -130,12 +170,17 @@ export class SymbolSearch {
     const ac = this.opts.res.request();
     this.ac = ac;
     try {
-      const found = await this.opts.search(q, ac.signal);
+      const remote = await this.opts.search(q, ac.signal);
+      // keep the local matches first; remote rows add listings the catalog does not hold
+      const local = this.index?.search(q, MAX_ROWS).matches ?? [];
+      const seen = new Set(local.map((m) => `${m.symbol}|${m.exchange}`));
+      const found = [...local, ...remote.filter((m) => !seen.has(`${m.symbol}|${m.exchange}`))];
       this.cache.set(q.toUpperCase(), found);
       if (this.query === q) this.render(found);
     } catch (e) {
       if (ac.signal.aborted) return;
       if (this.query === q) {
+        if (this.index?.search(q, 1).matches.length) return;
         this.render([]);
         setText(this.status, this.opts.t('search.failed', { reason: this.opts.describeError?.(e) ?? (e as Error).message }));
       }
@@ -145,15 +190,30 @@ export class SymbolSearch {
     }
   }
 
-  private render(found: InstrumentMatch[]): void {
-    this.items = found.slice(0, MAX_ROWS);
+  /** Empty box: the catalog grouped by kind, chartable groups first (role=group per section). */
+  private renderBrowse(): void {
+    if (!this.index) return;
     clear(this.list);
+    this.items = [];
+    const t = this.opts.t;
+    for (const g of this.index.browse(BROWSE_PER_GROUP)) {
+      const hid = `${this.id}-g-${g.group}`;
+      const group = h('li', { role: 'group', class: 'tide-search-group', 'aria-labelledby': hid });
+      const ul = h('ul', { role: 'presentation', class: 'tide-search-sublist' });
+      group.append(h('div', { id: hid, class: 'tide-search-ghead tide-muted' }, t('search.group', { group: t(`search.group.${g.group}`), n: g.total })), ul);
+      for (const m of g.items) ul.append(this.option(m, this.items.push(m) - 1));
+      this.list.append(group);
+    }
+    this.input.setAttribute('aria-expanded', this.items.length ? 'true' : 'false');
+    setText(this.status, t('search.browseHint', { n: this.index.size }));
+    this.setActive(this.items.findIndex((m) => m.supported));
+  }
+
+  private option(m: InstrumentMatch, i: number): HTMLElement {
     const known = this.opts.known?.() ?? new Set<string>();
     const t = this.opts.t;
-    this.items.forEach((m, i) => {
-      const meta = [m.exchange, m.type, m.currency].filter(Boolean).join(' · ');
-      this.list.append(
-        h(
+    const meta = [m.exchange, m.type, m.currency].filter(Boolean).join(' · ');
+    return h(
           'li',
           {
             id: `${this.id}-o${i}`,
@@ -166,24 +226,30 @@ export class SymbolSearch {
           h('span', { class: 'tide-search-sym' }, m.symbol),
           h('span', { class: 'tide-search-name' }, m.name),
           h('span', { class: 'tide-search-meta tide-muted' }, m.supported ? (known.has(m.symbol) ? `${meta}${t('search.inList')}` : meta) : `${meta} — ${this.reasonText(m)}`),
-        ),
-      );
-    });
+        );
+  }
+
+  private render(found: InstrumentMatch[], total = found.length): void {
+    this.items = found.slice(0, MAX_ROWS);
+    clear(this.list);
+    const t = this.opts.t;
+    this.items.forEach((m, i) => this.list.append(this.option(m, i)));
     const open = this.items.filter((m) => m.supported).length;
     this.input.setAttribute('aria-expanded', this.items.length ? 'true' : 'false');
     setText(
       this.status,
-      !this.query ? '' : !found.length ? t('search.none') : t('search.found', { n: found.length, shown: found.length > MAX_ROWS ? MAX_ROWS : '', open }),
+      !this.query ? '' : !total ? t('search.none') : t('search.found', { n: total, shown: total > MAX_ROWS ? MAX_ROWS : '', open }),
     );
     this.setActive(this.items.findIndex((m) => m.supported));
   }
 
   private setActive(i: number): void {
     this.active = i;
-    [...this.list.children].forEach((li, k) => li.setAttribute('aria-selected', k === i ? 'true' : 'false'));
+    const opts = [...this.list.querySelectorAll<HTMLElement>('[role="option"]')];
+    opts.forEach((li, k) => li.setAttribute('aria-selected', k === i ? 'true' : 'false'));
     if (i >= 0) {
       this.input.setAttribute('aria-activedescendant', `${this.id}-o${i}`);
-      (this.list.children[i] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest' });
+      opts[i]?.scrollIntoView?.({ block: 'nearest' });
     } else this.input.removeAttribute('aria-activedescendant');
   }
 
@@ -223,6 +289,7 @@ export class SymbolSearch {
     this.input.value = '';
     this.query = '';
     this.render([]);
+    this.list.scrollTop = 0;
     this.opts.onPick(m);
   }
 }

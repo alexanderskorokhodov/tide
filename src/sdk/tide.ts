@@ -2342,6 +2342,7 @@ export class TideChart {
       this.searchUi = new SymbolSearch({
         res: this.res,
         search: (q, signal) => src.searchInstruments!(q, signal),
+        catalog: src.instrumentCatalog ? (signal) => src.instrumentCatalog!(signal) : undefined,
         onPick: (m) => this.pickInstrument(m),
         known: () => new Set(this.instruments.map((i) => i.symbol)),
         t: this.t,

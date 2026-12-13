@@ -471,6 +471,14 @@ export const en = {
   'search.hint': 'US exchanges and crypto open right away; other exchanges have no session calendar yet.',
   'search.found': (p: P) => `Found: ${p.n}${p.shown ? ` (showing ${p.shown})` : ''}; can be opened: ${p.open}.`,
   'search.unsupported': '{symbol} ({exchange}): {reason}.',
+  'search.loadingList': 'Loading the instrument list…',
+  'search.browseHint': (p: P) => `${p.n} instruments: browse by group or type to filter.`,
+  'search.group': '{group} · {n}',
+  'search.group.stocks': 'US stocks',
+  'search.group.funds': 'US funds (ETF)',
+  'search.group.crypto': 'Crypto',
+  'search.group.fx': 'Currency pairs',
+  'search.group.other': 'Other',
 
   // ---- indicators panel (owned by the extensions session)
   ...studiesEn,
