@@ -12,18 +12,18 @@
         <strong>Tide</strong> <span class="pg-muted">Local Prototype v0.1 · playground хоста (не часть UI библиотеки)</span>
       </div>
       <div class="pg-head-actions">
-        <label class="pg-muted">Источник
-          <select id="pg-source">
-            <option value="fixture">Fixture (Demo Data)</option>
-            <option value="twelvedata">Twelve Data (локальный адаптер)</option>
-          </select>
-        </label>
+        <span class="pg-muted">Данные: Twelve Data</span>
         <button id="pg-dev-toggle" type="button" aria-expanded="false" aria-controls="pg-dev">Dev panel</button>
         <a href="./harness.html">Harness (ручной ввод)</a>
       </div>
     </header>
     <main class="pg-main">
       <section class="pg-host" aria-label="Приложение хоста">
+        <div id="pg-unavailable" class="pg-unavailable" hidden>
+          <strong>Нет доступа к Twelve Data</strong>
+          <p>Причина: <span data-reason></span>.</p>
+          <p>Добавьте ключ в <code>.env.local</code> рядом с <code>package.json</code> (строка <code>TWELVE_DATA_API_KEY=…</code>) и перезапустите <code>npm run dev</code>. Ключ читает только локальный сервер.</p>
+        </div>
         <div id="chart-1" class="pg-chart"></div>
         <div id="chart-2-wrap" class="pg-chart-wrap" hidden>
           <div class="pg-sub">Второй независимый экземпляр (свой storage key; общий data source)</div>

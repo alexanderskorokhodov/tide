@@ -1,6 +1,6 @@
 /**
  * Trading session calendar. The core never hard-codes an exchange schedule: a calendar
- * description is supplied by the data source / host (see data/fixtures for the demo one).
+ * description is supplied by the data source / host (see data/calendars.ts).
  */
 import { DAY, dateKey, isoDate, weekday, zonedToUtc } from './time';
 

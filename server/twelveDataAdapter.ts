@@ -3,8 +3,9 @@
  *
  *  - The API key is read from the server environment (TWELVE_DATA_API_KEY, e.g. in an
  *    untracked .env.local). It is never sent to the browser, written to storage or logged.
- *  - Without a key every route answers 503 {available:false} and the product keeps working
- *    in Fixture Mode.
+ *  - Without a key every route answers 503 {available:false} and the playground
+ *    page shows how to add a key.
+ *  - REST calls are cached briefly, de-duplicated and queued inside the plan's per-minute budget.
  *  - Routes: GET /api/td/capabilities, /api/td/time_series, /api/td/earnings,
  *    /api/td/stream (Server-Sent Events bridged from one shared upstream WebSocket).
  *
@@ -31,7 +32,72 @@ function scrub(text: string, key: string): string {
   return key ? text.split(key).join('[REDACTED]') : text;
 }
 
+/**
+ * REST budget of the free plan: 8 credits per minute. Calls are queued to stay inside it (a short
+ * wait) and answered 429 when the wait would be long; identical requests share one upstream call,
+ * and answers are cached briefly so reloads and timeframe round-trips cost nothing.
+ */
+const PER_MINUTE = Number(process.env.TWELVE_DATA_PER_MINUTE ?? 8);
+const MAX_WAIT_MS = 65_000; // a full window: a queued request always gets its slot
+
+interface Cached {
+  status: number;
+  body: string;
+  exp: number;
+}
+
+function createRestClient() {
+  const calls: number[] = [];
+  const cache = new Map<string, Cached>();
+  const inflight = new Map<string, Promise<Cached>>();
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const slot = (): Promise<number> => {
+    // serialised: each caller waits for its own slot in the rolling one-minute window
+    const p = queue.then(async () => {
+      const now = Date.now();
+      while (calls.length && now - calls[0] >= 60_000) calls.shift();
+      let wait = 0;
+      if (calls.length >= PER_MINUTE) wait = calls[calls.length - PER_MINUTE] + 60_000 - now + 50;
+      if (wait > MAX_WAIT_MS) return wait;
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      calls.push(Date.now());
+      return 0;
+    });
+    queue = p.catch(() => 0);
+    return p;
+  };
+
+  return async (cacheKey: string, ttlMs: number, url: string, key: string): Promise<Cached> => {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.exp > Date.now()) return hit;
+    const running = inflight.get(cacheKey);
+    if (running) return running;
+    const job = (async (): Promise<Cached> => {
+      const tooLong = await slot();
+      if (tooLong) {
+        return { status: 429, body: JSON.stringify({ status: 'error', code: 429, message: `Лимит Twelve Data (${PER_MINUTE} запросов/мин): повторите через ${Math.ceil(tooLong / 1000)} с` }), exp: 0 };
+      }
+      const r = await fetch(url);
+      const text = scrub(await r.text(), key);
+      let ok = r.status === 200;
+      try {
+        ok = ok && (JSON.parse(text) as { status?: string }).status !== 'error';
+      } catch {
+        ok = false;
+      }
+      const res: Cached = { status: r.status, body: text, exp: ok ? Date.now() + ttlMs : 0 };
+      if (ok) cache.set(cacheKey, res);
+      if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+      return res;
+    })().finally(() => inflight.delete(cacheKey));
+    inflight.set(cacheKey, job);
+    return job;
+  };
+}
+
 export function twelveDataAdapter(getKey: () => string | undefined): Plugin {
+  const rest = createRestClient();
   let upstream: WebSocket | null = null;
   const clients = new Map<string, Set<ServerResponse>>();
 
@@ -122,15 +188,15 @@ export function twelveDataAdapter(getKey: () => string | undefined): Plugin {
               const v = url.searchParams.get(p);
               if (v && /^[0-9: -]{10,19}$/.test(v)) q.set(p, v);
             }
+            const cacheKey = `ts?${q}`;
             q.set('apikey', key);
-            const r = await fetch(`${REST}/time_series?${q}`);
-            const body = await r.text();
-            return json(res, r.status === 200 ? 200 : r.status, JSON.parse(scrub(body, key)));
+            const ttl = interval === '1day' || interval === '1week' ? 5 * 60_000 : 30_000;
+            const r = await rest(cacheKey, ttl, `${REST}/time_series?${q}`, key);
+            return json(res, r.status, JSON.parse(r.body));
           }
           if (url.pathname === '/api/td/earnings') {
-            const r = await fetch(`${REST}/earnings?${new URLSearchParams({ symbol, apikey: key })}`);
-            const body = await r.text();
-            return json(res, r.status, JSON.parse(scrub(body, key)));
+            const r = await rest(`earnings?${symbol}`, 6 * 3600_000, `${REST}/earnings?${new URLSearchParams({ symbol, apikey: key })}`, key);
+            return json(res, r.status, JSON.parse(r.body));
           }
           if (url.pathname === '/api/td/stream') {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });

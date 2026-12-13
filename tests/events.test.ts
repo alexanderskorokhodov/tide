@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { SessionCalendar } from '../src/core/calendar';
-import { DEMO_CALENDAR } from '../src/data/fixtures/generator';
+import { XNYS } from '../src/data/calendars';
 import { alignEvent, eventTrajectory, previousEvents, reactionSummary } from '../src/core/events';
 import { dateKey, isoDate } from '../src/core/time';
 import type { Bar, MarketEvent } from '../src/core/types';
 
-const cal = new SessionCalendar(DEMO_CALENDAR);
+const cal = new SessionCalendar(XNYS);
 const ev = (date: string, timing: MarketEvent['timing'], id = date): MarketEvent => ({ id, symbol: 'X', type: 'earnings', date, timing, source: 'test' });
 const sessions = (e: MarketEvent) => {
   const a = alignEvent(e, cal);
@@ -36,7 +36,7 @@ describe('event session alignment', () => {
   });
   it('unknown timing and dates outside the calendar are excluded, not guessed', () => {
     expect(sessions(ev('2026-12-08', 'unknown'))).toBe('unknown-timing');
-    expect(sessions(ev('2027-01-15', 'bmo'))).toBe('outside-calendar');
+    expect(sessions(ev('2028-01-14', 'bmo'))).toBe('outside-calendar');
   });
 });
 

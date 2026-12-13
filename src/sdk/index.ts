@@ -7,7 +7,6 @@ import { TideChart } from './tide';
 import type { Tide, TideOptions, TideEventMap, TideEventName } from './types';
 
 export type * from './types';
-export { FixtureSource } from '../data/fixtureSource';
 export { TwelveDataSource } from '../data/twelveDataSource';
 export type { DataSource, HistoryRequest, HistoryResponse, StreamMessage, SourceCapabilities } from '../data/source';
 export { DataError } from '../data/source';

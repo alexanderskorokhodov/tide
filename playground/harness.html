@@ -12,12 +12,12 @@
     </style>
   </head>
   <body>
-    <p><a href="./index.html">← Playground</a> · Минимальная интеграция без dataSource: <code>setHistory</code> + <code>pushLiveUpdate</code>. Данные — синтетический ряд <strong>Demo Data</strong>, сгенерированный в этой странице.</p>
+    <p><a href="./index.html">← Playground</a> · Минимальная интеграция без dataSource: <code>setHistory</code> + <code>pushLiveUpdate</code>. Хост сам берёт историю и цены BTC/USD у Twelve Data (через локальный адаптер) и передаёт их графику.</p>
+    <p id="status">Загрузка…</p>
     <div id="chart"></div>
     <div>
-      <button id="push">pushLiveUpdate ×10</button>
-      <button id="dup">Повторить последнее обновление</button>
-      <button id="late">Позднее (старое) обновление</button>
+      <button id="dup">Повторить последний тик</button>
+      <button id="ooo">Задержать следующий тик (out-of-order)</button>
       <button id="anchor">setAnchor(30 баров назад)</button>
       <button id="snap">getSnapshot</button>
       <button id="destroy">destroy()</button>

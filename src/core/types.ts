@@ -46,7 +46,6 @@ export interface MarketEvent {
   timing: EventTiming;
   label?: string;
   source: string;
-  synthetic?: boolean;
 }
 
 export interface Instrument {
@@ -56,7 +55,6 @@ export interface Instrument {
   currency: string;
   timezone: string;
   kind: 'equity' | 'index' | 'crypto' | 'other';
-  synthetic?: boolean;
 }
 
 export type TransportState = 'idle' | 'connecting' | 'open' | 'retrying' | 'offline' | 'closed' | 'auth_error';

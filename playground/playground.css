@@ -116,3 +116,13 @@ body {
     box-sizing: border-box;
   }
 }
+.pg-unavailable {
+  border: 1px solid #c9a227;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  max-width: 640px;
+}
+.pg-unavailable p {
+  margin: 6px 0 0;
+}

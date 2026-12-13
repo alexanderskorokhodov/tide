@@ -12,13 +12,11 @@ import { dateKey, isoDate, localDateKey } from '../core/time';
 import { SessionCalendar } from '../core/calendar';
 import { closeInstant } from '../core/timeframes';
 import { DataError, type DataSource, type HistoryRequest, type HistoryResponse, type SourceCapabilities, type StreamMessage } from './source';
-import { DEMO_CALENDAR } from './fixtures/generator';
+import { XNYS, CRYPTO_24X7 } from './calendars';
 
 const AUTH_MESSAGE =
   'Twelve Data отклонил ключ (401/403). Проверьте ключ в окружении локального сервера (.env.local) и перезапустите dev-сервер; часть данных доступна только на платных планах.';
 
-const US_CAL: CalendarSpec = { ...DEMO_CALENDAR, id: 'XNYS-approx (2024–2026, regular hours)' };
-const CRYPTO_CAL: CalendarSpec = { id: '24x7-UTC', timezone: 'UTC', open: '00:00', close: '24:00', weekend: [], holidays: [], validFrom: '2000-01-01', validTo: '2100-01-01' };
 
 const INSTRUMENTS: Instrument[] = [
   { symbol: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ', currency: 'USD', timezone: 'America/New_York', kind: 'equity' },
@@ -43,7 +41,6 @@ export class TwelveDataSource implements DataSource {
     return {
       id: 'twelvedata',
       label: 'Twelve Data',
-      synthetic: false,
       intervals: [...INTERVALS],
       live: true,
       events: true,
@@ -57,7 +54,7 @@ export class TwelveDataSource implements DataSource {
   }
 
   calendar(symbol: string): CalendarSpec {
-    return symbol.includes('/') ? CRYPTO_CAL : US_CAL;
+    return symbol.includes('/') ? CRYPTO_24X7 : XNYS;
   }
 
   now(): number {
@@ -120,9 +117,7 @@ export class TwelveDataSource implements DataSource {
       type: 'earnings',
       date: e.date,
       timing: e.time === 'Pre Market' ? 'bmo' : e.time === 'After Hours' ? 'amc' : 'unknown',
-      label: e.date, // the provider gives no fiscal-quarter label; we do not invent one
       source: 'Twelve Data /earnings',
-      synthetic: false,
     }));
   }
 

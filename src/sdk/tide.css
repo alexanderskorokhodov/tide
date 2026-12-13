@@ -243,13 +243,6 @@
   margin-left: 6px;
   font-family: var(--tide-font);
 }
-.tide-badge.tide-demo {
-  border-color: var(--tide-warn-fg);
-  color: var(--tide-warn-fg);
-  background: var(--tide-warn-bg);
-  font-weight: 600;
-  margin-left: 0;
-}
 .tide-badge.tide-forming {
   border-style: dashed;
 }

@@ -175,7 +175,7 @@ export class TideChart {
     this.fmt = makeFormatters(opts.locale ?? 'ru-RU', 'UTC');
 
     // ---- restore order: host-forced context > restored compatible state > defaults
-    const initialSymbol = opts.symbol ?? 'DEMO-A';
+    const initialSymbol = opts.symbol ?? opts.instruments?.[0]?.symbol ?? 'AAPL';
     let snap = defaultSnapshot(initialSymbol, opts.interval ?? '1day');
     let restoredNote: TideEventMap['persistence'] | null = null;
     if (this.store) {
@@ -1042,8 +1042,10 @@ export class TideChart {
       let r = await this.source.loadHistory({ symbol, interval: '1day', limit: 5000 }, ac.signal);
       if (gen !== this.eventsGen) return void this.staleIgnored++;
       st.mergeHistory(r.bars, true);
+      // page back only as far as the oldest event needs (base session + a margin), not the whole history
+      const need = this.events.length ? this.cal.shiftTradingDays(dateKey(this.events[0].date), -15) : Infinity;
       let guard = 0;
-      while (!r.earliestReached && guard++ < 10) {
+      while (!r.earliestReached && st.length && st.bars[0].t > need && guard++ < 10) {
         r = await this.source.loadHistory({ symbol, interval: '1day', limit: 5000, endBefore: st.bars[0].t }, ac.signal);
         if (gen !== this.eventsGen) return void this.staleIgnored++;
         st.mergeHistory(r.bars, true);
@@ -1063,6 +1065,11 @@ export class TideChart {
       this.res.done(ac);
     }
     this.invalidate();
+  }
+
+  /** "Q3 FY26 · 2026-10-29" when the source labels the event, otherwise just the date. */
+  private eventName(e: MarketEvent): string {
+    return e.label && e.label !== e.date ? `${e.label} · ${e.date}` : e.date;
   }
 
   private eventIndex(ev: MarketEvent): number {
@@ -1325,7 +1332,6 @@ export class TideChart {
       asOf: this.asOf,
       lastUpdateAt: this.lastUpdateAt,
       reconciledUntil: this.reconciledUntil,
-      synthetic: this.source?.capabilities().synthetic ?? false,
     };
   }
 
@@ -2177,7 +2183,6 @@ export class TideChart {
 
   private renderStatus(): void {
     const s = this.el.status;
-    const synthetic = this.source?.capabilities().synthetic ?? false;
     let text = '';
     let tone = 'ok';
     const t = this.lastUpdateAt ? this.fmt.time(this.asOf ?? this.lastUpdateAt) : null;
@@ -2197,10 +2202,9 @@ export class TideChart {
       text = 'Сверка не завершена';
       tone = 'warn';
     } else if (this.market === 'closed') text = 'Сессия закрыта';
-    else if (this.transport === 'open') text = synthetic ? `Replay${t ? ` · ${t}` : ''}` : `Поток${t ? ` · ${t}` : ''}`;
+    else if (this.transport === 'open') text = `Поток${t ? ` · ${t}` : ''}`;
     else text = 'История';
     clear(s);
-    if (synthetic) s.append(h('span', { class: 'tide-badge tide-demo', title: this.source!.capabilities().attribution }, 'Demo Data'));
     s.append(h('span', { class: `tide-state tide-${tone}` }, h('span', { class: 'tide-dot', 'aria-hidden': 'true' }), text));
     s.dataset.tone = tone;
   }
@@ -2214,7 +2218,7 @@ export class TideChart {
       INTERVAL_LABEL[this.interval],
       this.cal.timezone,
       inst?.currency ?? null,
-      caps ? (caps.synthetic ? 'синтетика, не котировки' : caps.label) : 'данные хоста',
+      caps ? caps.label : 'данные хоста',
     ].filter(Boolean);
     const c = this.el.context;
     clear(c);
@@ -2395,7 +2399,6 @@ export class TideChart {
         'div',
         { class: 'tide-card-head' },
         h('strong', {}, `Earnings · ${ev.label ?? ev.date}`),
-        ev.synthetic ? h('span', { class: 'tide-badge tide-demo' }, 'Demo') : null,
         h('button', { class: 'tide-x', type: 'button', 'data-act': 'close', 'aria-label': 'Закрыть' }, '×'),
       ),
       h('dl', { class: 'tide-card-dl' }, ...rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
@@ -2499,7 +2502,7 @@ export class TideChart {
                 h('option', { value: '' }, 'предыдущее событие…'),
                 ...candidates.map((e) => {
                   const ok = alignEvent(e, this.cal).ok;
-                  return h('option', { value: e.id, disabled: !ok }, `${e.label ?? ''} · ${e.date}${ok ? '' : ' — время неизвестно, исключено'}`);
+                  return h('option', { value: e.id, disabled: !ok }, `${this.eventName(e)}${ok ? '' : ' — время неизвестно, исключено'}`);
                 }),
               ),
             )
@@ -2513,8 +2516,10 @@ export class TideChart {
             'li',
             { class: 'tide-chip' },
             h('span', { class: 'tide-swatch', 'data-shape': r.style.marker, 'data-dash': r.style.dash.length ? '1' : '0', style: `--c:${r.style.color}`, 'aria-hidden': 'true' }),
-            h('span', {}, `${r.ev.label ?? ''} · ${r.ev.date} · ${r.ev.timing.toUpperCase()}`),
-            r.tr.ok ? h('span', { class: 'tide-muted' }, ` · −1: ${this.fmt.dateShort(r.tr.baseDay)}, 0: ${this.fmt.dateShort(r.tr.reactDay)}`) : h('span', { class: 'tide-warn-text' }, ` · ${r.tr.detail}`),
+            h('span', {}, `${this.eventName(r.ev)} · ${r.ev.timing.toUpperCase()}`),
+            r.tr.ok
+              ? h('span', { class: 'tide-muted' }, ` · −1: ${this.fmt.dateShort(r.tr.baseDay)}, 0: ${this.fmt.dateShort(r.tr.reactDay)}`)
+              : h('span', { class: 'tide-warn-text' }, ` · ${this.eventDaily ? r.tr.detail : 'дневные цены ещё не загружены'}`),
             r.tr.ok && r.tr.missing ? h('span', { class: 'tide-warn-text' }, ` · пропусков: ${r.tr.missing}`) : null,
             r.tr.ok && r.tr.incomplete ? h('span', { class: 'tide-muted' }, ' · окно ещё не завершено') : null,
             h('button', { class: 'tide-link', type: 'button', 'data-act': 'jump', 'data-id': r.ev.id }, 'на графике'),

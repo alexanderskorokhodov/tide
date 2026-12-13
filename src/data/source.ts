@@ -22,19 +22,18 @@ export interface HistoryResponse {
   fetchedAt: number;
   /** Source clock at response time; bars at/after the forming bucket are provisional. */
   asOf: number;
-  provenance: 'synthetic' | 'twelvedata' | 'host';
+  provenance: 'twelvedata' | 'host';
 }
 
 export interface SourceCapabilities {
   id: string;
   label: string;
-  synthetic: boolean;
   intervals: Interval[];
   live: boolean;
   events: boolean;
   /** Attribution text that must be shown near the data. */
   attribution: string;
-  /** Free-text limitation shown in the data context chip, e.g. "Replay of synthetic session". */
+  /** Free-text limitation shown in the data context chip, e.g. "prices only, candles built locally". */
   note?: string;
 }
 
@@ -64,7 +63,7 @@ export interface DataSource {
   loadEvents(symbol: string, signal: AbortSignal): Promise<MarketEvent[]>;
   /** Subscribe to live messages for a symbol. Returns an idempotent unsubscribe. */
   subscribe(symbol: string, listener: (msg: StreamMessage) => void): () => void;
-  /** Source clock (replay clock for fixtures, wall clock for real providers). */
+  /** Source clock (wall clock for real providers). */
   now(): number;
   /** Diagnostics: active subscription leases across all consumers. */
   activeSubscriptions(): number;

@@ -3,37 +3,15 @@
  * (createTide + exported data sources). The developer panel is host-side tooling and not
  * part of the product UI.
  */
-import { createTide, FixtureSource, TwelveDataSource, type Tide, type TideDiagnostics, type DataSource, type TideEventName } from '../src/sdk/index';
+import { createTide, TwelveDataSource, type Tide, type TideDiagnostics, type DataSource, type TideEventName } from '../src/sdk/index';
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const SOURCE_KEY = 'tide-pg:source';
-const TICK_KEY = 'tide-pg:replay-tick';
-const MAIN_KEY = 'tide:playground:local-user:main';
-const SECOND_KEY = 'tide:playground:local-user:second';
+const MAIN_KEY = 'tide:playground:local-user:main:twelvedata';
+const SECOND_KEY = 'tide:playground:local-user:second:twelvedata';
 
 // ---------------------------------------------------------------- data source (host-owned)
-const fixture = new FixtureSource({
-  speed: 1,
-  clock: {
-    load: () => {
-      const v = sessionStorage.getItem(TICK_KEY);
-      return v === null ? null : Number(v);
-    },
-    save: (t) => sessionStorage.setItem(TICK_KEY, String(t)),
-  },
-});
-
-let sourceKind = (localStorage.getItem(SOURCE_KEY) as 'fixture' | 'twelvedata' | null) ?? 'fixture';
-let tdNote = '';
-async function pickSource(): Promise<DataSource> {
-  if (sourceKind === 'twelvedata') {
-    const cap = await TwelveDataSource.available();
-    if (cap.available) return new TwelveDataSource();
-    tdNote = `Twelve Data недоступен: ${cap.reason ?? 'нет ключа'}. Работаю в Fixture Mode.`;
-    sourceKind = 'fixture';
-  }
-  return fixture;
-}
+// Real market data only: Twelve Data through the local server adapter (the key never reaches the page).
+let unavailable = '';
 
 // ---------------------------------------------------------------- instances
 interface Inst {
@@ -54,9 +32,8 @@ function mount(inst: Inst, defaults: { symbol?: string } = {}): void {
   if (inst.tide) return;
   const t = createTide(inst.el, {
     dataSource: source,
-    // research state is kept per data source: demo symbols never leak into a live-data session
-    persistence: { key: sourceKind === 'fixture' ? inst.key : `${inst.key}:${sourceKind}` },
-    symbol: defaults.symbol ?? (sourceKind === 'fixture' ? 'DEMO-A' : 'AAPL'),
+    persistence: { key: inst.key },
+    symbol: defaults.symbol ?? 'AAPL',
     interval: '1day',
     theme: 'auto',
     locale: 'ru-RU',
@@ -113,22 +90,6 @@ if (sessionStorage.getItem('tide-pg:dev') === '1') {
 
 function buildDev(): void {
   dev.innerHTML = `
-    <div id="pg-note"></div>
-    <h3>Поток (Fixture)</h3>
-    <div>
-      <button data-cmd="pause">Pause</button><button data-cmd="resume">Resume</button>
-      <button data-cmd="speed1">1×</button><button data-cmd="speed5">5×</button><button data-cmd="speed20">20×</button>
-    </div>
-    <div>
-      <button data-cmd="dup">Duplicate</button><button data-cmd="ooo">Out-of-order</button><button data-cmd="gap">Gap (5 мин)</button>
-    </div>
-    <div>
-      <button data-cmd="disconnect">Disconnect</button><button data-cmd="reconnect">Reconnect</button><button data-cmd="failhist">Fail next history</button>
-    </div>
-    <div>
-      Latency: <button data-cmd="lat0">0</button><button data-cmd="lat220">220 мс</button><button data-cmd="lat1500">1500 мс</button>
-      <button data-cmd="restart">Restart replay</button>
-    </div>
     <h3>Страница / экземпляры</h3>
     <div>
       <button data-cmd="reload">Reload</button>
@@ -154,27 +115,8 @@ function buildDev(): void {
 }
 
 function run(cmd: string): void {
-  const f = fixture;
   const host = $('.pg-host');
   switch (cmd) {
-    case 'pause': return f.pause();
-    case 'resume': return f.resume();
-    case 'speed1': return f.setSpeed(1);
-    case 'speed5': return f.setSpeed(5);
-    case 'speed20': return f.setSpeed(20);
-    case 'dup': return f.duplicateNext(3);
-    case 'ooo': return f.outOfOrderNext();
-    case 'gap': return f.dropNextTicks(30);
-    case 'disconnect': return f.disconnect();
-    case 'reconnect': return f.reconnect();
-    case 'failhist': return f.failNextHistory(1);
-    case 'lat0': return f.setLatency(0);
-    case 'lat220': return f.setLatency(220);
-    case 'lat1500': return f.setLatency(1500);
-    case 'restart':
-      f.restartReplay();
-      location.reload();
-      return;
     case 'reload':
       location.reload();
       return;
@@ -189,7 +131,7 @@ function run(cmd: string): void {
       return;
     case 'spawn2':
       $('#chart-2-wrap').hidden = false;
-      mount(insts[1], { symbol: sourceKind === 'fixture' ? 'DEMO-B' : 'MSFT' });
+      mount(insts[1], { symbol: 'MSFT' });
       return;
     case 'destroy2':
       destroy(insts[1]);
@@ -200,8 +142,8 @@ function run(cmd: string): void {
     case 'mount1':
       return mount(insts[0]);
     case 'clear':
-      for (const k of [MAIN_KEY, SECOND_KEY]) for (const sfx of ['', ':twelvedata']) localStorage.removeItem(k + sfx);
-      sessionStorage.removeItem(TICK_KEY);
+      localStorage.removeItem(MAIN_KEY);
+      localStorage.removeItem(SECOND_KEY);
       location.reload();
       return;
     case 'corrupt':
@@ -213,19 +155,9 @@ function run(cmd: string): void {
 
 function renderDev(): void {
   if (dev.hidden) return;
-  const note = $('#pg-note');
-  note.textContent = tdNote;
-  const st = fixture.state();
   const rows: string[] = [];
   const fmtT = (t: number | null) => (t ? new Date(t).toLocaleTimeString() : '—');
-  rows.push(`<tr><td>Источник</td><td>${sourceKind === 'fixture' ? 'Fixture (Demo Data, replay)' : 'Twelve Data'}</td></tr>`);
-  if (sourceKind === 'fixture') {
-    rows.push(`<tr><td>Replay</td><td>${st.tick}/${st.totalTicks} · ${new Date(st.now).toLocaleTimeString('ru-RU', { timeZone: 'America/New_York' })} ET · ${st.paused ? 'пауза' : `${st.speed}×`}${st.marketClosed ? ' · сессия закрыта' : ''}</td></tr>`);
-    rows.push(`<tr><td>Соединение</td><td>${st.transport}${st.networkDown ? ' (сеть отключена)' : ''}</td></tr>`);
-    rows.push(`<tr><td>Подписки источника</td><td>${st.subscriptions}</td></tr>`);
-    rows.push(`<tr><td>Отправлено событий</td><td>${st.delivered}</td></tr>`);
-    rows.push(`<tr><td>В очереди сбоев</td><td>dup ${st.pending.duplicate}, ooo ${st.pending.outOfOrder}, drop ${st.pending.drop}, failHist ${st.pending.failHistory}</td></tr>`);
-  }
+  rows.push(`<tr><td>Источник</td><td>Twelve Data · локальный адаптер /api/td</td></tr>`);
   for (const inst of insts) {
     const d = inst.tide ? inst.tide.getDiagnostics() : inst.last;
     if (!d) continue;
@@ -249,16 +181,17 @@ function renderDev(): void {
 
 // ---------------------------------------------------------------- boot
 (async () => {
-  const sel = $('#pg-source') as HTMLSelectElement;
-  source = await pickSource();
-  sel.value = sourceKind;
-  sel.addEventListener('change', () => {
-    localStorage.setItem(SOURCE_KEY, sel.value);
-    location.reload();
-  });
   buildDev();
+  const cap = await TwelveDataSource.available();
+  if (!cap.available) {
+    unavailable = cap.reason ?? 'нет ключа';
+    const msg = $('#pg-unavailable');
+    msg.hidden = false;
+    msg.querySelector('[data-reason]')!.textContent = unavailable;
+    return;
+  }
+  source = new TwelveDataSource();
   mount(insts[0]);
-  if (tdNote) console.info(tdNote);
   setInterval(renderDev, 1000);
   renderDev();
   // test hook for local automated checks: read-only diagnostics via public API
@@ -266,6 +199,5 @@ function renderDev(): void {
     diagnostics: () => insts.map((i) => (i.tide ? i.tide.getDiagnostics() : i.last)),
     snapshot: () => insts[0].tide?.getSnapshot() ?? null,
     api: () => insts[0].tide,
-    fixture: () => fixture.state(),
   };
 })();

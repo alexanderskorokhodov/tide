@@ -37,7 +37,6 @@ export interface DataStatus {
   asOf: number | null;
   lastUpdateAt: number | null;
   reconciledUntil: number | null;
-  synthetic: boolean;
 }
 
 export interface TideEventMap {
